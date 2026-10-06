@@ -188,6 +188,9 @@ fn create_lit_pipeline(
   bgl : @wgpu_mbt.BindGroupLayout,
   tex_bgl : @wgpu_mbt.BindGroupLayout,
   shadow_bgl : @wgpu_mbt.BindGroupLayout,
+  blending : @core.Blending,
+  depth_write : Bool,
+  depth_test : Bool,
 ) -> @wgpu_mbt.RenderPipeline raise Error {
   let vs = device.create_shader_module_wgsl(lit_wgsl)
   let fs = device.create_shader_module_wgsl(lit_wgsl)
@@ -198,11 +201,7 @@ fn create_lit_pipeline(
   b.set_color_target_format(format)
   b.set_topology_u32(@wgpu_mbt.PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
   b.set_cull_mode_u32(@wgpu_mbt.CULL_MODE_BACK)
-  b.set_depth_stencil(
-    @wgpu_mbt.TextureFormat::from_u32(@wgpu_mbt.TEXTURE_FORMAT_DEPTH24_PLUS),
-    depth_write_enabled=true,
-    depth_compare_u32=@wgpu_mbt.COMPARE_FUNCTION_LESS,
-  )
+  apply_blend_depth(b, blending, depth_write, depth_test)
   let _vb0 = b.add_vertex_buffer_layout(12UL, @wgpu_mbt.VERTEX_STEP_MODE_VERTEX)
   b.add_vertex_attribute(@wgpu_mbt.VERTEX_FORMAT_FLOAT32X3, 0UL, 0U)
   let _vb1 = b.add_vertex_buffer_layout(12UL, @wgpu_mbt.VERTEX_STEP_MODE_VERTEX)
@@ -247,7 +246,9 @@ fn lit_uniform_bytes(
   write_f32(b, 208, material.color.r)
   write_f32(b, 212, material.color.g)
   write_f32(b, 216, material.color.b)
-  write_f32(b, 220, 1.0)
+  // alpha = 材质不透明度(A9;wgsl 片元输出 u.color.a,混合与否由
+  // transparent/blending 决定的管线变体承担,默认 1 与旧行为一致)
+  write_f32(b, 220, material.opacity)
   write_f32(b, 224, material.emissive.r)
   write_f32(b, 228, material.emissive.g)
   write_f32(b, 232, material.emissive.b)

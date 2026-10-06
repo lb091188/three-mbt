@@ -184,3 +184,61 @@ test "Material::sprite/particle:kind 标签与默认透明参数" {
   debug_inspect(pm.is_sprite(), content="false")
   debug_inspect(pm.is_billboard(), content="true")
 }
+
+///|
+test "Material::sprite/particle:A9 透明默认值(r186 SpriteMaterial 同;A8 行为锁)" {
+  // Sprite 默认 transparent=true、depthWrite=false,depthTest 继承基类=true
+  let sm = @core.Material::sprite(@math3d.Color::white())
+  debug_inspect(sm.transparent, content="true")
+  debug_inspect(sm.depth_write, content="false")
+  debug_inspect(sm.depth_test, content="true")
+  debug_inspect(sm.blending is NormalBlending, content="true")
+  // Particle 与 sprite 同默认:A8 上线即透明公告板管线(不写深),与
+  // three.js PointsMaterial 默认 transparent=false 的差异为有意保留
+  let pm = @core.Material::particle(@math3d.Color::white())
+  debug_inspect(pm.transparent, content="true")
+  debug_inspect(pm.depth_write, content="false")
+  debug_inspect(pm.depth_test, content="true")
+  debug_inspect(pm.blending is NormalBlending, content="true")
+  // 默认即生效 Normal 混合(渲染层管线缓存键的 A8 桶)
+  debug_inspect(
+    sm.effective_blending() is NormalBlending,
+    content="true",
+  )
+}
+
+///|
+test "Material::basic/lambert/phong/line_basic:A9 默认值(r186 Material 基类同)" {
+  let bm = @core.Material::basic(@math3d.Color::red())
+  debug_inspect(bm.transparent, content="false")
+  debug_inspect(bm.blending is NormalBlending, content="true")
+  debug_inspect(bm.depth_write, content="true")
+  debug_inspect(bm.depth_test, content="true")
+  debug_inspect(bm.opacity == 1.0, content="true")
+  // 不透明 + Normal → 生效无混合(three.js setMaterial 同式)
+  debug_inspect(bm.effective_blending() is NoBlending, content="true")
+  let lm = @core.Material::lambert(
+    @math3d.Color::white(),
+    @math3d.Color::black(),
+  )
+  debug_inspect(lm.transparent, content="false")
+  debug_inspect(lm.depth_write, content="true")
+  debug_inspect(lm.depth_test, content="true")
+  let pm = @core.Material::phong(
+    @math3d.Color::white(),
+    @math3d.Color::black(),
+    30.0,
+    @math3d.Color::black(),
+  )
+  debug_inspect(pm.transparent, content="false")
+  debug_inspect(pm.depth_write, content="true")
+  debug_inspect(pm.depth_test, content="true")
+  let line = @core.Material::line_basic(@math3d.Color::white())
+  debug_inspect(line.transparent, content="false")
+  debug_inspect(line.depth_write, content="true")
+  debug_inspect(line.depth_test, content="true")
+  debug_inspect(line.effective_blending() is NoBlending, content="true")
+  // transparent=true 后 Normal 生效为混合
+  bm.transparent = true
+  debug_inspect(bm.effective_blending() is NormalBlending, content="true")
+}

@@ -17,12 +17,16 @@ let basic_wgsl : String = "struct U { mvp : mat4x4<f32>, color : vec4<f32>, };\n
 let uniform_size : UInt64 = 80UL
 
 ///| 创建 Basic 管线(位置顶点布局:location0 = float32x3,步长 12;
-/// layout 必须与 draw 时 set 的 bind group 同源)
+/// layout 必须与 draw 时 set 的 bind group 同源。blend/depth 状态由
+/// 变体参数给出,A9 惰性建族)
 fn create_basic_pipeline(
   device : @wgpu_mbt.Device,
   format : @wgpu_mbt.TextureFormat,
   bgl : @wgpu_mbt.BindGroupLayout,
   tex_bgl : @wgpu_mbt.BindGroupLayout,
+  blending : @core.Blending,
+  depth_write : Bool,
+  depth_test : Bool,
 ) -> @wgpu_mbt.RenderPipeline raise Error {
   let vs = device.create_shader_module_wgsl(basic_wgsl)
   let fs = device.create_shader_module_wgsl(basic_wgsl)
@@ -35,13 +39,7 @@ fn create_basic_pipeline(
   b.set_color_target_format(format)
   b.set_topology_u32(@wgpu_mbt.PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
   b.set_cull_mode_u32(@wgpu_mbt.CULL_MODE_BACK)
-  b.set_depth_stencil(
-    @wgpu_mbt.TextureFormat::from_u32(
-      @wgpu_mbt.TEXTURE_FORMAT_DEPTH24_PLUS,
-    ),
-    depth_write_enabled=true,
-    depth_compare_u32=@wgpu_mbt.COMPARE_FUNCTION_LESS,
-  )
+  apply_blend_depth(b, blending, depth_write, depth_test)
   let _vb = b.add_vertex_buffer_layout(
     12UL,
     @wgpu_mbt.VERTEX_STEP_MODE_VERTEX,

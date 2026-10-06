@@ -24,6 +24,7 @@
 | [sprite_test](examples/sprite_test/main.mbt) | A8 公告板精灵 + 粒子喷泉 | `moon run examples/sprite_test` |
 | [input_test](examples/input_test/main.mbt) | A9 输入泵+相机控制器:WASD 移动/拖拽/滚轮 | `moon run examples/input_test` |
 | [raycast_test](examples/raycast_test/main.mbt) | A12 射线拾取:点击命中高亮+距离遥测(左键点击/拖拽环绕,ESC 退出) | `moon run examples/raycast_test` |
+| [blend_test](examples/blend_test/main.mbt) | A9 透明排序+混合状态:不透明 F2B→透明 B2F,加法混合,depthWrite=false 不挖深(BLEND_TEST_MAX_FRAMES) | `moon run examples/blend_test` |
 | [input_diag](examples/input_diag/main.mbt) | wgpu 渲染×GTK 事件层进诊断(INPUT_DIAG_MODE 三模式) | `moon run examples/input_diag` |
 | [window_host](examples/window_host/main.mbt) | 宿主无关性:非 yue 窗口栈(wzzc-dev/window)零改动接入 | `moon run examples/window_host` |
 | [cube3d_win](examples/cube3d_win/main.mbt) | Windows 端到端:整窗 HWND → D3D12 surface | `moon run examples/cube3d_win`(Windows) |

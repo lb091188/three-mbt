@@ -23,13 +23,17 @@ let line_wgsl : String = "struct U { mvp : mat4x4<f32>, color : vec4<f32>, };\n"
 ///| 创建 Line 管线(topology_u32:PRIMITIVE_TOPOLOGY_LINE_STRIP / LINE_LIST;
 
 ///|
-/// layout 与 basic/lit 同构双 BGL,group(1) 绑白占位不采样)
+/// layout 与 basic/lit 同构双 BGL,group(1) 绑白占位不采样;blend/depth
+/// 状态由变体参数给出,A9 惰性建族)
 fn create_line_pipeline(
   device : @wgpu_mbt.Device,
   format : @wgpu_mbt.TextureFormat,
   bgl : @wgpu_mbt.BindGroupLayout,
   tex_bgl : @wgpu_mbt.BindGroupLayout,
   topology_u32 : UInt,
+  blending : @core.Blending,
+  depth_write : Bool,
+  depth_test : Bool,
 ) -> @wgpu_mbt.RenderPipeline raise Error {
   let vs = device.create_shader_module_wgsl(line_wgsl)
   let fs = device.create_shader_module_wgsl(line_wgsl)
@@ -41,11 +45,7 @@ fn create_line_pipeline(
   b.set_topology_u32(topology_u32)
   // 线无几何面向,双面皆可见
   b.set_cull_mode_u32(@wgpu_mbt.CULL_MODE_NONE)
-  b.set_depth_stencil(
-    @wgpu_mbt.TextureFormat::from_u32(@wgpu_mbt.TEXTURE_FORMAT_DEPTH24_PLUS),
-    depth_write_enabled=true,
-    depth_compare_u32=@wgpu_mbt.COMPARE_FUNCTION_LESS,
-  )
+  apply_blend_depth(b, blending, depth_write, depth_test)
   // 两槽均为 float32x3 步长 12:位置(location0)与顶点色(location1)
   let _vb0 = b.add_vertex_buffer_layout(12UL, @wgpu_mbt.VERTEX_STEP_MODE_VERTEX)
   b.add_vertex_attribute(@wgpu_mbt.VERTEX_FORMAT_FLOAT32X3, 0UL, 0U)

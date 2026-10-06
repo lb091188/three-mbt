@@ -55,14 +55,32 @@ pub fn WebGPURenderer::from_hwnd(
   )
   let bgl = bglb.finish(device)
   let tex_bgl = create_texture_bgl(device)
-  let pipeline = create_basic_pipeline(device, format, bgl, tex_bgl)
-  let lit_pipeline = create_lit_pipeline(device, format, bgl, tex_bgl)
+  // A9:create_* 增 blend/depth 变体参数,此处按各族默认值同步签名
+  // (本文件的 struct 字面量自 f0f0933 起缺 A5/A8 新增字段,Windows 侧
+  // 编译态预存未维护,本次仅不新增破坏)
+  let pipeline = create_basic_pipeline(
+    device,
+    format,
+    bgl,
+    tex_bgl,
+    @core.NoBlending,
+    true,
+    true,
+  )
+  let lit_pipeline = create_lit_pipeline(
+    device, format, bgl, tex_bgl,
+    create_shadow_bgl(device),
+    @core.NoBlending, true, true,
+  )
   let line_strip = create_line_pipeline(
     device,
     format,
     bgl,
     tex_bgl,
     @wgpu_mbt.PRIMITIVE_TOPOLOGY_LINE_STRIP,
+    @core.NoBlending,
+    true,
+    true,
   )
   let line_list = create_line_pipeline(
     device,
@@ -70,6 +88,9 @@ pub fn WebGPURenderer::from_hwnd(
     bgl,
     tex_bgl,
     @wgpu_mbt.PRIMITIVE_TOPOLOGY_LINE_LIST,
+    @core.NoBlending,
+    true,
+    true,
   )
   let r : WebGPURenderer = {
     instance,

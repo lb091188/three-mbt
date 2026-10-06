@@ -56,12 +56,16 @@ let sprite_uniform_size : UInt64 = 160UL
 ///| 创建公告板管线(顶点布局:location0=float32x3 步长 12、
 
 ///|
-/// location1=float32x2 步长 8;alpha 混合、不写深度、双面)
+/// location1=float32x2 步长 8;blend/depth 状态由变体参数给出 ——
+/// 默认变体 = Normal 混合 + 深度测试开/深度写关(A8 既有行为))
 fn create_sprite_pipeline(
   device : @wgpu_mbt.Device,
   format : @wgpu_mbt.TextureFormat,
   bgl : @wgpu_mbt.BindGroupLayout,
   tex_bgl : @wgpu_mbt.BindGroupLayout,
+  blending : @core.Blending,
+  depth_write : Bool,
+  depth_test : Bool,
 ) -> @wgpu_mbt.RenderPipeline raise Error {
   let vs = device.create_shader_module_wgsl(sprite_wgsl)
   let fs = device.create_shader_module_wgsl(sprite_wgsl)
@@ -73,13 +77,7 @@ fn create_sprite_pipeline(
   b.set_topology_u32(@wgpu_mbt.PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
   // 公告板按相机轴展开,绕序随旋转语义无意义,不剔除
   b.set_cull_mode_u32(@wgpu_mbt.CULL_MODE_NONE)
-  // 透明混合 + 深度测试开/深度写关:被不透明几何遮挡,自身互不穿洞
-  b.enable_alpha_blend()
-  b.set_depth_stencil(
-    @wgpu_mbt.TextureFormat::from_u32(@wgpu_mbt.TEXTURE_FORMAT_DEPTH24_PLUS),
-    depth_write_enabled=false,
-    depth_compare_u32=@wgpu_mbt.COMPARE_FUNCTION_LESS,
-  )
+  apply_blend_depth(b, blending, depth_write, depth_test)
   let _vb = b.add_vertex_buffer_layout(12UL, @wgpu_mbt.VERTEX_STEP_MODE_VERTEX)
   b.add_vertex_attribute(@wgpu_mbt.VERTEX_FORMAT_FLOAT32X3, 0UL, 0U)
   let _vb2 = b.add_vertex_buffer_layout(8UL, @wgpu_mbt.VERTEX_STEP_MODE_VERTEX)

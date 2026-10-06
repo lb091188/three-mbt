@@ -36,8 +36,13 @@ fn u32_array_bytes(arr : Array[UInt]) -> Bytes {
   to_bytes(b)
 }
 
-///| uniform 缓冲:先 blit 矩阵再写颜色
-fn uniform_bytes(mvp : @math3d.Matrix4, color : @math3d.Color) -> Bytes {
+///| uniform 缓冲:先 blit 矩阵再写颜色(alpha=材质不透明度,A9;
+/// 不透明材质 opacity 恒 1,混合关闭时该通道无效果)
+fn uniform_bytes(
+  mvp : @math3d.Matrix4,
+  color : @math3d.Color,
+  opacity : Double,
+) -> Bytes {
   let b : FixedArray[Byte] = FixedArray::make(80, b'0')
   let m = mvp.e
   for i in 0..<16 {
@@ -46,7 +51,7 @@ fn uniform_bytes(mvp : @math3d.Matrix4, color : @math3d.Color) -> Bytes {
   write_f32(b, 64, color.r)
   write_f32(b, 68, color.g)
   write_f32(b, 72, color.b)
-  write_f32(b, 76, 1.0)
+  write_f32(b, 76, opacity)
   to_bytes(b)
 }
 

@@ -1,6 +1,18 @@
 // three.js 材质迁移:Basic(纯色)与受光照的 Lambert/Phong;
 // A8 补公告板精灵(kind 3)与粒子(kind 4)两个透明材质标签;
-// A7 补线基础材质 LineBasic(kind 5,避让 A8 占用的 3/4)。
+// A7 补线基础材质 LineBasic(kind 5,避让 A8 占用的 3/4);
+// A9 补透明合成控制面:transparent/blending/depth_write/depth_test
+// (语义对齐 r186 Material,默认值同 Material 基类;Sprite/Particle
+// 按各自材质类默认覆盖)。
+
+///|
+/// 混合模式(three.js material.blending;枚举序与 r186 常量数值同:
+/// NoBlending=0、NormalBlending=1、AdditiveBlending=2)
+pub(all) enum Blending {
+  NoBlending
+  NormalBlending
+  AdditiveBlending
+}
 
 ///|
 /// 材质(Basic/LineBasic 不受光照;Lambert/Phong 参与光照;Sprite/Particle 走
@@ -23,8 +35,19 @@ pub(all) struct Material {
   mut vertex_colors : Bool
   /// 是否受场景雾影响(three.js material.fog,默认 true;天空穹关)
   mut fog : Bool
-  /// 不透明度(three.js material.opacity,0..1;仅 Sprite/Particle 消费,
-  /// 与贴图 alpha 相乘后输出)
+  /// 透明开关(three.js material.transparent,默认 false;true 时节点进
+  /// 透明桶按视深降序绘制,渲染层按 blending 建混合管线变体)
+  mut transparent : Bool
+  /// 混合模式(three.js material.blending,默认 Normal;transparent=false
+  /// 且 Normal 时无混合 —— r186 WebGLState.setMaterial 同式)
+  mut blending : Blending
+  /// 深度写入(three.js material.depthWrite,默认 true)
+  mut depth_write : Bool
+  /// 深度测试(three.js material.depthTest,默认 true;false 时渲染层
+  /// 一并不写深 —— GL 关深度测试后 depthMask 不再生效的同语义)
+  mut depth_test : Bool
+  /// 不透明度(three.js material.opacity,0..1;输出片元 alpha 与贴图
+  /// alpha 相乘,是否混合由 transparent/blending 决定)
   mut opacity : Double
   /// 精灵锚点(three.js SpriteMaterial.center,0..1;默认 (0.5,0.5)=几何中心
   /// 对齐节点位置,(0,0)=左下角对齐。仅 kind=3 消费)
@@ -46,6 +69,10 @@ pub fn Material::basic(color : @math3d.Color) -> Material {
     map: None,
     vertex_colors: false,
     fog: true,
+    transparent: false,
+    blending: NormalBlending,
+    depth_write: true,
+    depth_test: true,
     opacity: 1.0,
     center: @math3d.Vector2::new(0.5, 0.5),
     rotation: 0.0,
@@ -65,6 +92,10 @@ pub fn Material::line_basic(color : @math3d.Color) -> Material {
     map: None,
     vertex_colors: false,
     fog: true,
+    transparent: false,
+    blending: NormalBlending,
+    depth_write: true,
+    depth_test: true,
     opacity: 1.0,
     center: @math3d.Vector2::new(0.5, 0.5),
     rotation: 0.0,
@@ -88,6 +119,10 @@ pub fn Material::lambert(
     map: None,
     vertex_colors: false,
     fog: true,
+    transparent: false,
+    blending: NormalBlending,
+    depth_write: true,
+    depth_test: true,
     opacity: 1.0,
     center: @math3d.Vector2::new(0.5, 0.5),
     rotation: 0.0,
@@ -113,6 +148,10 @@ pub fn Material::phong(
     map: None,
     vertex_colors: false,
     fog: true,
+    transparent: false,
+    blending: NormalBlending,
+    depth_write: true,
+    depth_test: true,
     opacity: 1.0,
     center: @math3d.Vector2::new(0.5, 0.5),
     rotation: 0.0,
@@ -122,7 +161,9 @@ pub fn Material::phong(
 ///| 精灵材质(kind=3;three.js SpriteMaterial 子集:color/map/opacity/
 
 ///|
-/// center/rotation。渲染为始终面向相机的四边形,透明混合、不写深度)
+/// center/rotation。默认值按 r186 SpriteMaterial:transparent=true、
+/// depthWrite=false,depthTest 继承 Material 基类=true —— 透明混合、
+/// 不写深度、参与深度测试,A8 公告板管线既有行为即此)
 pub fn Material::sprite(color : @math3d.Color) -> Material {
   {
     kind: 3,
@@ -133,6 +174,10 @@ pub fn Material::sprite(color : @math3d.Color) -> Material {
     map: None,
     vertex_colors: false,
     fog: false,
+    transparent: true,
+    blending: NormalBlending,
+    depth_write: false,
+    depth_test: true,
     opacity: 1.0,
     center: @math3d.Vector2::new(0.5, 0.5),
     rotation: 0.0,
@@ -142,7 +187,9 @@ pub fn Material::sprite(color : @math3d.Color) -> Material {
 ///| 粒子材质(kind=4;几何位置由粒子系统 CPU 逐帧写入世界空间四角,
 
 ///|
-/// 渲染同精灵管线:透明混合、不写深度)
+/// 渲染同精灵管线。默认值与 sprite 对齐(transparent=true、depth_write=
+/// false、depth_test=true):A8 上线行为即公告板透明管线,不回归 —— 与
+/// three.js PointsMaterial 默认 transparent=false 的差异为有意保留)
 pub fn Material::particle(color : @math3d.Color) -> Material {
   {
     kind: 4,
@@ -153,6 +200,10 @@ pub fn Material::particle(color : @math3d.Color) -> Material {
     map: None,
     vertex_colors: false,
     fog: false,
+    transparent: true,
+    blending: NormalBlending,
+    depth_write: false,
+    depth_test: true,
     opacity: 1.0,
     center: @math3d.Vector2::new(0.5, 0.5),
     rotation: 0.0,
@@ -206,4 +257,15 @@ pub fn Material::is_billboard(self : Material) -> Bool {
 /// 自发光不参与光照)
 pub fn Material::lit(self : Material) -> Bool {
   self.kind == 1 || self.kind == 2
+}
+
+///|
+/// 生效混合模式(r186 WebGLState.setMaterial 同式:blending=Normal 且
+/// transparent=false → NoBlending,其余原样)—— 渲染层据此刻画
+/// blend state 进 pipeline 缓存键
+pub fn Material::effective_blending(self : Material) -> Blending {
+  match self.blending {
+    NormalBlending if !self.transparent => NoBlending
+    b => b
+  }
 }

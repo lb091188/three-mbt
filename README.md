@@ -120,6 +120,7 @@ Geometry generators and lights live in two more packages, add them as needed: `N
 | [sprite_test](examples/sprite_test/main.mbt) | A8 billboards + particle fountain | `moon run examples/sprite_test` |
 | [input_test](examples/input_test/main.mbt) | A9 input pump + camera controller: WASD / drag / wheel | `moon run examples/input_test` |
 | [raycast_test](examples/raycast_test/main.mbt) | A12 raycaster: click-to-pick highlight + distance telemetry (RAYCAST_TEST_MAX_FRAMES) | `moon run examples/raycast_test` |
+| [blend_test](examples/blend_test/main.mbt) | A9 transparent sorting + blend state: opaque F2B → transparent B2F, additive blending, depthWrite=false (BLEND_TEST_MAX_FRAMES) | `moon run examples/blend_test` |
 | [input_diag](examples/input_diag/main.mbt) | layer-by-layer diagnostics for wgpu × GTK event handling | `moon run examples/input_diag` |
 | [window_host](examples/window_host/main.mbt) | host independence: a non-yue window stack (wzzc-dev/window) driving the same renderer | `moon run examples/window_host` |
 | [cube3d_win](examples/cube3d_win/main.mbt) | Windows end to end: whole-window HWND → D3D12 surface | `moon run examples/cube3d_win` (Windows) |

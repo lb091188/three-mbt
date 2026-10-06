@@ -57,6 +57,9 @@ pub(all) struct WebGPURenderer {
   mut depth_view : @wgpu_mbt.TextureView?
   /// 节点 id → GPU 资源缓存(geometry/材质变更后调 invalidate_mesh)
   mut mesh_cache : @hashmap.HashMap[UInt64, GpuMesh]
+  /// pipeline 变体缓存:键 = (族, blending, depth_write, depth_test)
+  /// 64 位编码(见 blend_pipeline.mbt),惰性建(A9)
+  mut pipeline_cache : @hashmap.HashMap[UInt64, @wgpu_mbt.RenderPipeline]
   /// acquire 首败只警告一次
   mut warned_acquire : Bool
 }
@@ -100,9 +103,20 @@ pub fn WebGPURenderer::from_xlib(
   let tex_bgl = create_texture_bgl(device)
   let shadow_bgl = create_shadow_bgl(device)
   let shadow_sampler = create_shadow_compare_sampler(device)
-  let pipeline = create_basic_pipeline(device, format, bgl, tex_bgl)
+  // 各族默认变体(basic/lit/line:无混合+写深+测深;sprite:Normal 混合+
+  // 写关+测深,A8 既有行为)先行建好并入缓存,render 热路径零惰性建
+  let pipeline = create_basic_pipeline(
+    device,
+    format,
+    bgl,
+    tex_bgl,
+    @core.NoBlending,
+    true,
+    true,
+  )
   let lit_pipeline = create_lit_pipeline(
     device, format, bgl, tex_bgl, shadow_bgl,
+    @core.NoBlending, true, true,
   )
   let shadow_pipeline = create_shadow_pipeline(device, bgl)
   let line_strip = create_line_pipeline(
@@ -111,6 +125,9 @@ pub fn WebGPURenderer::from_xlib(
     bgl,
     tex_bgl,
     @wgpu_mbt.PRIMITIVE_TOPOLOGY_LINE_STRIP,
+    @core.NoBlending,
+    true,
+    true,
   )
   let line_list = create_line_pipeline(
     device,
@@ -118,8 +135,43 @@ pub fn WebGPURenderer::from_xlib(
     bgl,
     tex_bgl,
     @wgpu_mbt.PRIMITIVE_TOPOLOGY_LINE_LIST,
+    @core.NoBlending,
+    true,
+    true,
   )
-  let sprite_pipeline = create_sprite_pipeline(device, format, bgl, tex_bgl)
+  let sprite_pipeline = create_sprite_pipeline(
+    device,
+    format,
+    bgl,
+    tex_bgl,
+    @core.NormalBlending,
+    false,
+    true,
+  )
+  let pipeline_cache : @hashmap.HashMap[UInt64, @wgpu_mbt.RenderPipeline] = @hashmap.HashMap(
+    [],
+    capacity=16,
+  )
+  pipeline_cache.set(
+    pipeline_cache_key(FAMILY_BASIC, @core.NoBlending, true, true),
+    pipeline,
+  )
+  pipeline_cache.set(
+    pipeline_cache_key(FAMILY_LIT, @core.NoBlending, true, true),
+    lit_pipeline,
+  )
+  pipeline_cache.set(
+    pipeline_cache_key(FAMILY_LINE_STRIP, @core.NoBlending, true, true),
+    line_strip,
+  )
+  pipeline_cache.set(
+    pipeline_cache_key(FAMILY_LINE_LIST, @core.NoBlending, true, true),
+    line_list,
+  )
+  pipeline_cache.set(
+    pipeline_cache_key(FAMILY_SPRITE, @core.NormalBlending, false, true),
+    sprite_pipeline,
+  )
   let r : WebGPURenderer = {
     instance,
     adapter,
@@ -145,6 +197,7 @@ pub fn WebGPURenderer::from_xlib(
     height,
     depth_view: None,
     mesh_cache: @hashmap.HashMap([], capacity=64),
+    pipeline_cache,
     warned_acquire: false,
   }
   r.rebuild_depth()
@@ -313,14 +366,11 @@ fn WebGPURenderer::ensure_gpu_mesh(
   g
 }
 
-///| 渲染一帧:clear 背景与深度,按材质分派管线——Lambert/Phong 走光照
-
-///| 管线(世界空间法线 + SceneLights),Basic 或缺法线的 lit 走纯色管线;
-
-///| Sprite/Particle(kind 3/4)走公告板透明管线,不透明几何之后按
-
-///|
-/// 相机距离由远及近排序绘制(alpha 混合的正确次序;A8)
+///| 渲染一帧:clear 背景与深度,两遍制绘制(A9)——不透明桶按视深
+/// 升序 front-to-back,透明桶(transparent=true)按视深降序 back-to-
+/// front;桶内按材质分派管线族(basic/lit/line/sprite),blend/depth
+/// 状态经管线缓存按材质字段取变体(A8 语义:公告板默认透明桶、
+/// Normal 混合、不写深)
 pub fn WebGPURenderer::render(
   self : WebGPURenderer,
   scene : @core.Scene,
@@ -331,20 +381,27 @@ pub fn WebGPURenderer::render(
     None => raise Failure("no depth view")
   }
   scene.update_matrix_world()
-  let vp = camera.projection_matrix.multiply(camera.view_matrix())
-  // 收集可见 mesh 节点,按材质族分流:公告板材质延迟到不透明之后画
-  let nodes : Array[@core.Object3D] = []
-  let billboards : Array[@core.Object3D] = []
+  let view = camera.view_matrix()
+  let vp = camera.projection_matrix.multiply(view)
+  // 收集可见 mesh 节点,按 transparent 分桶(three.js render lists 同口径;
+  // 公告板材质默认 transparent=true 落透明桶,接管 A8 的延迟绘制语义)
+  let opaque_nodes : Array[@core.Object3D] = []
+  let transparent_nodes : Array[@core.Object3D] = []
   scene.root.traverse(fn(o) {
     if o.visible && o.mesh is Some(_) {
-      if o.mesh.unwrap().material.is_billboard() {
-        billboards.push(o)
+      if o.mesh.unwrap().material.transparent {
+        transparent_nodes.push(o)
       } else {
-        nodes.push(o)
+        opaque_nodes.push(o)
       }
     }
     true
   })
+  let (opaque_sorted, transparent_sorted) = sort_draw_buckets(
+    view,
+    opaque_nodes,
+    transparent_nodes,
+  )
   let st = self.surface.get_current_texture()
   if !st.is_success() {
     st.release()
@@ -418,164 +475,131 @@ pub fn WebGPURenderer::render(
     }
     _ => ()
   }
-  for node in nodes {
-    let g = self.ensure_gpu_mesh(node)
-    let m = node.mesh.unwrap()
-    // 线路径(Line/LineSegments):basic 族 uniform + 线拓扑管线
-    if m.topology != 0 {
-      self.draw_line(
-        pass,
-        g,
-        vp.multiply(node.matrix_world),
-        m.material.color,
-        m.topology,
-      )
-      continue
-    }
-    match g.nbuf {
-      Some(nbuf) => {
-        // lit 路径:model 与 normal 矩阵(model 逆转置)入 uniform
-        let model = node.matrix_world
-        let normal_mat = model.invert().transpose()
-        let ub = lit_uniform_bytes(
-          vp.multiply(model),
-          model,
-          normal_mat,
-          camera.view_matrix(),
-          camera.obj.world_position(),
-          m.material,
-          scene.lights,
-          scene.fog,
-          shadow_matrix,
-          m.receive_shadow,
-        )
-        self.queue.write_buffer(g.ubuf, 0UL, ub)
-        pass.set_pipeline(self.pipeline_lit)
-        pass.set_bind_group0(g.bind_group)
-        // group(1):材质贴图(无 map 绑 1×1 白,统一采样路径)
-        let gt = match m.material.map {
-          Some(t) =>
-            self.ensure_gpu_texture(t) catch {
-              _ => self.white_texture()
-            }
-          None => self.white_texture()
-        }
-        pass.set_bind_group(1U, gt.bind_group, [])
-        // group(2):shadow map(阴影关闭绑 1×1 占位,shader w=0 短路)
-        let sbg = match shadow_bg {
-          Some(bg) => bg
-          None => self.empty_shadow_bind_group()
-        }
-        pass.set_bind_group(2U, sbg, [])
-        pass.set_vertex_buffer(0U, g.vbuf, 0UL, g.vbuf.get_size())
-        pass.set_vertex_buffer(1U, nbuf, 0UL, nbuf.get_size())
-        pass.set_vertex_buffer(
-          2U,
-          g.uvbuf.unwrap(),
-          0UL,
-          g.uvbuf.unwrap().get_size(),
-        )
-        pass.set_vertex_buffer(
-          3U,
-          g.cbuf.unwrap(),
-          0UL,
-          g.cbuf.unwrap().get_size(),
-        )
-        pass.set_index_buffer_u32(g.ibuf, 0UL, g.ibuf.get_size())
-        pass.draw_indexed(g.index_count, 1U, 0U, 0, 0U)
-      }
-      None => {
-        // Basic 路径:uniform = mvp + color(rgba)。布局与 lit 同构
-        // (双 BGL),group(1) 必须同样设置 —— shader 虽不采样,绑白占位
-        let ub = uniform_bytes(vp.multiply(node.matrix_world), m.material.color)
-        self.queue.write_buffer(g.ubuf, 0UL, ub)
-        let gw = self.white_texture()
-        pass.set_pipeline(self.pipeline_basic)
-        pass.set_bind_group0(g.bind_group)
-        pass.set_bind_group(1U, gw.bind_group, [])
-        pass.set_vertex_buffer(0U, g.vbuf, 0UL, g.vbuf.get_size())
-        pass.set_index_buffer_u32(g.ibuf, 0UL, g.ibuf.get_size())
-        pass.draw_indexed(g.index_count, 1U, 0U, 0, 0U)
-      }
-    }
+  // ---- 第一遍:不透明桶(front-to-back,近先画吃早 z 剔除)
+  for node in opaque_sorted {
+    self.draw_node(pass, node, vp, view, camera, scene, shadow_matrix, shadow_bg)
   }
-  // 公告板透明序列(A8):按到相机距离平方由远及近排序(alpha 混合的
-  // 正确绘制次序),不透明几何全部出队后开始
-  if billboards.length() > 0 {
-    let ce = camera.obj.matrix_world.e
-    let cam_pos = @math3d.Vector3::new(ce[12], ce[13], ce[14])
-    let keyed : Array[(Double, @core.Object3D)] = []
-    for o in billboards {
-      let e = o.matrix_world.e
-      let dx = e[12] - cam_pos.x
-      let dy = e[13] - cam_pos.y
-      let dz = e[14] - cam_pos.z
-      keyed.push((dx * dx + dy * dy + dz * dz, o))
+  // ---- 第二遍:透明桶(back-to-front,alpha 混合的正确次序;排序
+  // 已在 sort_draw_buckets 完成,桶内不做逐三角排序 —— three.js 同口径)
+  for node in transparent_sorted {
+    self.draw_node(pass, node, vp, view, camera, scene, shadow_matrix, shadow_bg)
+  }
+  pass.end()
+  self.queue.submit_one(encoder.finish())
+  let _ = self.surface.present()
+}
+
+///| 单节点绘制:按材质族分派管线变体(A9)——线拓扑走线族(strip/list),
+/// lit 法线走光照族,Basic/缺法线 lit 走纯色族,公告板(kind 3/4)走
+/// 精灵族(粒子先整段重传动态顶点缓冲)。不透明/透明两遍共用
+fn WebGPURenderer::draw_node(
+  self : WebGPURenderer,
+  pass : @wgpu_mbt.RenderPass,
+  node : @core.Object3D,
+  vp : @math3d.Matrix4,
+  view : @math3d.Matrix4,
+  camera : @core.PerspectiveCamera,
+  scene : @core.Scene,
+  shadow_matrix : @math3d.Matrix4,
+  shadow_bg : @wgpu_mbt.BindGroup?,
+) -> Unit raise Error {
+  let g = self.ensure_gpu_mesh(node)
+  let m = node.mesh.unwrap()
+  // 线路径(Line/LineSegments):basic 族 uniform + 线拓扑管线
+  if m.topology != 0 {
+    self.draw_line(pass, g, vp.multiply(node.matrix_world), m.material, m.topology)
+    return
+  }
+  if m.material.is_billboard() {
+    // 粒子路径:几何 positions 每帧 CPU 重写(含死粒子退化折叠),
+    // 顶点缓冲整段重传;精灵路径几何静态无需重传
+    if m.material.is_particle() {
+      self.queue.write_buffer(
+        g.vbuf,
+        0UL,
+        f32_array_bytes(m.geometry.positions),
+      )
     }
-    keyed.sort_by(fn(a, b) {
-      if a.0 > b.0 {
-        -1
-      } else if a.0 < b.0 {
-        1
-      } else {
-        0
-      }
-    })
-    for entry in keyed {
-      let node = entry.1
-      let g = self.ensure_gpu_mesh(node)
-      let m = node.mesh.unwrap()
-      // 粒子路径:几何 positions 每帧 CPU 重写(含死粒子退化折叠),
-      // 顶点缓冲整段重传;精灵路径几何静态无需重传
-      if m.material.is_particle() {
-        self.queue.write_buffer(
-          g.vbuf,
-          0UL,
-          f32_array_bytes(m.geometry.positions),
-        )
-      }
-      let ub = if m.material.is_sprite() {
-        // 精灵:节点世界位置/尺寸(世界矩阵列长)+ 相机右/上轴,
-        // 锚点偏移折进 center(axis_z 恒零,几何 pos.z=0 不参与)
-        let e = node.matrix_world.e
-        let world_pos = @math3d.Vector3::new(e[12], e[13], e[14])
-        let size_x = @math3d.Vector3::new(e[0], e[1], e[2]).length()
-        let size_y = @math3d.Vector3::new(e[4], e[5], e[6]).length()
-        let (right, up) = @core.billboard_axes(camera.obj.matrix_world)
-        let center = world_pos.add(
-          @core.sprite_anchor_shift(
-            m.material.center,
-            size_x,
-            size_y,
-            right,
-            up,
-          ),
-        )
-        sprite_uniform_bytes(
-          vp,
-          center,
-          right.multiply_scalar(size_x),
-          up.multiply_scalar(size_y),
-          @math3d.Vector3::zero(),
-          m.material.rotation,
-          m.material.color,
-          m.material.opacity,
-        )
-      } else {
-        // 粒子:positions 已是世界四角,center 零、轴取恒等基
-        sprite_uniform_bytes(
-          vp,
-          @math3d.Vector3::zero(),
-          @math3d.Vector3::unit_x(),
-          @math3d.Vector3::unit_y(),
-          @math3d.Vector3::unit_z(),
-          0.0,
-          m.material.color,
-          m.material.opacity,
-        )
-      }
+    let ub = if m.material.is_sprite() {
+      // 精灵:节点世界位置/尺寸(世界矩阵列长)+ 相机右/上轴,
+      // 锚点偏移折进 center(axis_z 恒零,几何 pos.z=0 不参与)
+      let e = node.matrix_world.e
+      let world_pos = @math3d.Vector3::new(e[12], e[13], e[14])
+      let size_x = @math3d.Vector3::new(e[0], e[1], e[2]).length()
+      let size_y = @math3d.Vector3::new(e[4], e[5], e[6]).length()
+      let (right, up) = @core.billboard_axes(camera.obj.matrix_world)
+      let center = world_pos.add(
+        @core.sprite_anchor_shift(
+          m.material.center,
+          size_x,
+          size_y,
+          right,
+          up,
+        ),
+      )
+      sprite_uniform_bytes(
+        vp,
+        center,
+        right.multiply_scalar(size_x),
+        up.multiply_scalar(size_y),
+        @math3d.Vector3::zero(),
+        m.material.rotation,
+        m.material.color,
+        m.material.opacity,
+      )
+    } else {
+      // 粒子:positions 已是世界四角,center 零、轴取恒等基
+      sprite_uniform_bytes(
+        vp,
+        @math3d.Vector3::zero(),
+        @math3d.Vector3::unit_x(),
+        @math3d.Vector3::unit_y(),
+        @math3d.Vector3::unit_z(),
+        0.0,
+        m.material.color,
+        m.material.opacity,
+      )
+    }
+    self.queue.write_buffer(g.ubuf, 0UL, ub)
+    // group(1):材质贴图(无 map 绑 1×1 白)
+    let gt = match m.material.map {
+      Some(t) =>
+        self.ensure_gpu_texture(t) catch {
+          _ => self.white_texture()
+        }
+      None => self.white_texture()
+    }
+    pass.set_pipeline(self.ensure_pipeline(FAMILY_SPRITE, m.material))
+    pass.set_bind_group0(g.bind_group)
+    pass.set_bind_group(1U, gt.bind_group, [])
+    pass.set_vertex_buffer(0U, g.vbuf, 0UL, g.vbuf.get_size())
+    let uvb = g.uvbuf.unwrap()
+    pass.set_vertex_buffer(1U, uvb, 0UL, uvb.get_size())
+    pass.set_index_buffer_u32(g.ibuf, 0UL, g.ibuf.get_size())
+    pass.draw_indexed(g.index_count, 1U, 0U, 0, 0U)
+    return
+  }
+  match g.nbuf {
+    Some(nbuf) => {
+      // lit 路径:model 与 normal 矩阵(model 逆转置)入 uniform
+      let model = node.matrix_world
+      let normal_mat = model.invert().transpose()
+      let ub = lit_uniform_bytes(
+        vp.multiply(model),
+        model,
+        normal_mat,
+        view,
+        camera.obj.world_position(),
+        m.material,
+        scene.lights,
+        scene.fog,
+        shadow_matrix,
+        m.receive_shadow,
+      )
       self.queue.write_buffer(g.ubuf, 0UL, ub)
-      // group(1):材质贴图(无 map 绑 1×1 白)
+      pass.set_pipeline(self.ensure_pipeline(FAMILY_LIT, m.material))
+      pass.set_bind_group0(g.bind_group)
+      // group(1):材质贴图(无 map 绑 1×1 白,统一采样路径)
       let gt = match m.material.map {
         Some(t) =>
           self.ensure_gpu_texture(t) catch {
@@ -583,42 +607,71 @@ pub fn WebGPURenderer::render(
           }
         None => self.white_texture()
       }
-      pass.set_pipeline(self.pipeline_sprite)
-      pass.set_bind_group0(g.bind_group)
       pass.set_bind_group(1U, gt.bind_group, [])
+      // group(2):shadow map(阴影关闭绑 1×1 占位,shader w=0 短路)
+      let sbg = match shadow_bg {
+        Some(bg) => bg
+        None => self.empty_shadow_bind_group()
+      }
+      pass.set_bind_group(2U, sbg, [])
       pass.set_vertex_buffer(0U, g.vbuf, 0UL, g.vbuf.get_size())
-      let uvb = g.uvbuf.unwrap()
-      pass.set_vertex_buffer(1U, uvb, 0UL, uvb.get_size())
+      pass.set_vertex_buffer(1U, nbuf, 0UL, nbuf.get_size())
+      pass.set_vertex_buffer(
+        2U,
+        g.uvbuf.unwrap(),
+        0UL,
+        g.uvbuf.unwrap().get_size(),
+      )
+      pass.set_vertex_buffer(
+        3U,
+        g.cbuf.unwrap(),
+        0UL,
+        g.cbuf.unwrap().get_size(),
+      )
+      pass.set_index_buffer_u32(g.ibuf, 0UL, g.ibuf.get_size())
+      pass.draw_indexed(g.index_count, 1U, 0U, 0, 0U)
+    }
+    None => {
+      // Basic 路径:uniform = mvp + color(rgba,alpha=opacity)。布局与
+      // lit 同构(双 BGL),group(1) 必须同样设置 —— shader 虽不采样,
+      // 绑白占位
+      let ub = uniform_bytes(
+        vp.multiply(node.matrix_world),
+        m.material.color,
+        m.material.opacity,
+      )
+      self.queue.write_buffer(g.ubuf, 0UL, ub)
+      let gw = self.white_texture()
+      pass.set_pipeline(self.ensure_pipeline(FAMILY_BASIC, m.material))
+      pass.set_bind_group0(g.bind_group)
+      pass.set_bind_group(1U, gw.bind_group, [])
+      pass.set_vertex_buffer(0U, g.vbuf, 0UL, g.vbuf.get_size())
       pass.set_index_buffer_u32(g.ibuf, 0UL, g.ibuf.get_size())
       pass.draw_indexed(g.index_count, 1U, 0U, 0, 0U)
     }
   }
-  pass.end()
-  self.queue.submit_one(encoder.finish())
-  let _ = self.surface.present()
 }
 
-///| 线节点绘制:uniform 与 basic 同构(mvp + 主色),顶点色槽恒绑
-
-///|(无顶点色的几何建 GPU 资源时已补白);索引化几何走 draw_indexed,
-
-///|
-/// 非索引化折线走 draw(顶点数)
+///| 线节点绘制:uniform 与 basic 同构(mvp + 主色×不透明度),顶点色槽
+/// 恒绑(无顶点色的几何建 GPU 资源时已补白);管线按材质经变体缓存取
+/// (strip/list 族);索引化几何走 draw_indexed,非索引化折线走 draw
 fn WebGPURenderer::draw_line(
   self : WebGPURenderer,
   pass : @wgpu_mbt.RenderPass,
   g : GpuMesh,
   mvp : @math3d.Matrix4,
-  color : @math3d.Color,
+  m : @core.Material,
   topology : Int,
 ) -> Unit raise Error {
-  let ub = uniform_bytes(mvp, color)
+  let ub = uniform_bytes(mvp, m.color, m.opacity)
   self.queue.write_buffer(g.ubuf, 0UL, ub)
   let gw = self.white_texture()
-  match topology {
-    1 => pass.set_pipeline(self.pipeline_line_strip)
-    _ => pass.set_pipeline(self.pipeline_line_list)
+  let family = if topology == 1 {
+    FAMILY_LINE_STRIP
+  } else {
+    FAMILY_LINE_LIST
   }
+  pass.set_pipeline(self.ensure_pipeline(family, m))
   pass.set_bind_group0(g.bind_group)
   pass.set_bind_group(1U, gw.bind_group, [])
   pass.set_vertex_buffer(0U, g.vbuf, 0UL, g.vbuf.get_size())
