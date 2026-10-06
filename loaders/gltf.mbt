@@ -4,7 +4,9 @@
 //   - accessor 仅三组合:float32×VEC3(位置/法线/颜色)、uint16×SCALAR(索引)、
 //     float32×VEC2(7 个带贴图模型的 TEXCOORD_0)
 //   - 节点 TRS(实测仅 translation)+ extras(type/wheelR/zone/armor)
-//   - 7 个模型带内嵌贴图(bufferView + mimeType)+ baseColorTexture
+//   - 7 个模型带内嵌贴图(bufferView + mimeType)+ baseColorTexture;
+//     images.uri 的 dataURI 内嵌贴图(data:image/png|jpeg;base64,)同支持
+//     (Blender 导出件常见形态,base64 解码后与 bufferView 路径汇合)
 //   - 颜色主力是 COLOR_0 顶点色(迷彩),材质 baseColorFactor 多为白
 // metallic/roughness → Phong 降级(A3 已落,策略见 build_material 头注释);
 // emissiveFactor → 材质自发光。
@@ -180,31 +182,100 @@ fn accessor_index_array(ctx : AccCtx, acc_idx : Int) -> Array[UInt] raise Error 
 }
 
 ///|
-/// 内嵌图像 → 纹理(images[i].bufferView + mimeType)
-fn load_embedded_texture(
-  ctx : AccCtx,
-  image_idx : Int,
-) -> @core.Texture raise Error {
-  let img = ctx.json.value("images").unwrap().item(image_idx).unwrap()
-  let bv_idx = ji(img, "bufferView").unwrap()
-  let bv = ctx.json.value("bufferViews").unwrap().item(bv_idx).unwrap()
-  let off = ji(bv, "byteOffset").unwrap_or(0)
-  let len = ji(bv, "byteLength").unwrap()
-  let data = Bytes::makei(len, i => bin_at(ctx, off + i))
-  let mime = match jv(img, "mimeType") {
-    Some(m) => m.as_string().unwrap_or("image/png")
-    None => "image/png"
+/// dataURI 前缀识别(glTF 2.0 规范 images.uri 的内嵌形态仅两种:
+/// data:image/png;base64, 与 data:image/jpeg;base64,),命中返回 mimeType,
+/// 其余(外部引用/其它 mime/非 base64 编码)返回 None
+fn datauri_mime(uri : String) -> String? {
+  if uri.has_prefix("data:image/png;base64,") {
+    Some("image/png")
+  } else if uri.has_prefix("data:image/jpeg;base64,") {
+    Some("image/jpeg")
+  } else {
+    None
   }
-  let t = try {
+}
+
+///|
+/// dataURI 内嵌图像 → 纹理:data:image/png|jpeg;base64,<payload>
+/// → core base64 解码 → PNG/JPEG 字节 → 复用 image.mbt 解码(A1 纹理),
+/// 返回后由调用方与 bufferView 路径汇合设 wrap。非法前缀/坏 base64 报错
+fn load_datauri_texture(uri : String) -> @core.Texture raise Error {
+  let mime = match datauri_mime(uri) {
+    Some(m) => m
+    None => {
+      // 截断展示,防 payload 过长刷屏
+      let n = if uri.length() > 48 { 48 } else { uri.length() }
+      let head = uri[0:n].to_owned()
+      if uri.has_prefix("data:") {
+        raise Failure(
+            "dataURI 贴图仅支持 data:image/png;base64,/data:image/jpeg;base64,,实际前缀: \{head}…",
+          )
+      } else {
+        raise Failure("images.uri 外部引用不支持(仅内嵌 dataURI): \{head}")
+      }
+    }
+  }
+  let prefix_len = if mime == "image/png" {
+    "data:image/png;base64,".length()
+  } else {
+    "data:image/jpeg;base64,".length()
+  }
+  let b64 = uri[prefix_len:uri.length()]
+  let data = @base64.decode(b64) catch {
+    // Malformed 未实现 Show,拆包取消息
+    @base64.Malformed(msg) => raise Failure("dataURI base64 解码失败: \{msg}")
+  }
+  try {
     if mime == "image/jpeg" {
       load_texture_jpeg_bytes(data)
     } else {
       load_texture_png_bytes(data)
     }
   } catch {
-    e => raise Failure("内嵌贴图解码失败(\{mime}): \{e}")
+    e => raise Failure("dataURI 贴图解码失败(\{mime}): \{e}")
   }
-  // glTF 默认 wrap=REPEAT(10497)
+}
+
+///|
+/// 内嵌图像 → 纹理:images[i].bufferView+mimeType 或 images[i].uri dataURI,
+/// 两路解出 PNG/JPEG 字节后复用同一 image.mbt 解码(零新增管线面)
+fn load_embedded_texture(
+  ctx : AccCtx,
+  image_idx : Int,
+) -> @core.Texture raise Error {
+  let img = ctx.json.value("images").unwrap().item(image_idx).unwrap()
+  let t = match ji(img, "bufferView") {
+    Some(bv_idx) => {
+      let bv = ctx.json.value("bufferViews").unwrap().item(bv_idx).unwrap()
+      let off = ji(bv, "byteOffset").unwrap_or(0)
+      let len = ji(bv, "byteLength").unwrap()
+      let data = Bytes::makei(len, i => bin_at(ctx, off + i))
+      let mime = match jv(img, "mimeType") {
+        Some(m) => m.as_string().unwrap_or("image/png")
+        None => "image/png"
+      }
+      try {
+        if mime == "image/jpeg" {
+          load_texture_jpeg_bytes(data)
+        } else {
+          load_texture_png_bytes(data)
+        }
+      } catch {
+        e => raise Failure("内嵌贴图解码失败(\{mime}): \{e}")
+      }
+    }
+    None =>
+      match jv(img, "uri") {
+        Some(u) =>
+          match u {
+            String(uri) => load_datauri_texture(uri)
+            _ => raise Failure("images[\{image_idx}].uri 非字符串")
+          }
+        None =>
+          raise Failure("images[\{image_idx}] 无 bufferView 也无 uri,无法取像素")
+      }
+  }
+  // glTF 默认 wrap=REPEAT(10497)(两路共用)
   t.wrap_s = @core.Wrapping::Repeat
   t.wrap_t = @core.Wrapping::Repeat
   t

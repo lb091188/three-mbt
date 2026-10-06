@@ -183,3 +183,192 @@ test "load_glb:pbr 默认参数(缺 metallic/roughness 因子)也维持 Lambert"
   debug_inspect(m.is_lambert(), content="true")
   debug_inspect(m.specular.r == 0.0, content="true")
 }
+
+// ---------------------------------------------------------------------------
+// dataURI 内嵌贴图(计划 §2.1):最小 dataURI GLB 全链路像素断言 + 非法路径。
+// 夹具图均经 PIL 解码验证:PNG 像素精确;JPEG quality=95 纯色回环精确
+// (仍按 ±8 容差断言,不依赖特定 JPEG 解码器实现)。
+
+///| 夹具 PNG:1×2 RGB,上像素橙 (255,128,0) / 下像素蓝 (0,64,255)
+let b64png : String =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAACCAIAAAAW4yFwAAAAEElEQVR42mP438DAwODwHwALgAK/tH87SwAAAABJRU5ErkJggg=="
+
+///| 夹具 JPEG:2×2 纯色 (200,100,50)
+let b64jpg : String =
+  "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/2wBDAQICAgICAgUDAwUKBwYHCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgr/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDPooor+Vz+2D//2Q=="
+
+///| 用指定 images[0] JSON 构造带 baseColorTexture 的最小三角 GLB 容器字节。
+///| bin_extra 追加在几何 BIN 之后(offset 78),供 bufferView 贴图路径用
+fn build_textured_glb(images_json : String, bin_extra : Bytes) -> Bytes {
+  let bin = cat([
+      f32b(0.0) + f32b(0.0) + f32b(0.0) + f32b(1.0) + f32b(0.0) +
+      f32b(0.0) +
+      f32b(0.5) + f32b(1.0) + f32b(0.0), // positions
+      f32b(0.0) + f32b(0.0) + f32b(1.0) + f32b(0.0) + f32b(0.0) +
+      f32b(1.0) +
+      f32b(0.0) + f32b(0.0) + f32b(1.0), // normals
+      u16b(0U) + u16b(1U) + u16b(2U), // indices
+      bin_extra,
+    ])
+  let extra_len = bin_extra.length()
+  let json_str = "{\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"tri\",\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"indices\":2,\"material\":0}]}],\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0}}}],\"textures\":[{\"source\":0}],\"images\":[" + images_json + "],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":2,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}],\"bufferViews\":[{\"byteOffset\":0,\"byteLength\":36},{\"byteOffset\":36,\"byteLength\":36},{\"byteOffset\":72,\"byteLength\":6},{\"byteOffset\":78,\"byteLength\":" + extra_len.to_string() + "}],\"buffers\":[{\"byteLength\":" + (78 + extra_len).to_string() + "}]}"
+  let json_bytes_raw = @utf8.encode(json_str)
+  let pad = (4 - json_bytes_raw.length() % 4) % 4
+  let json_bytes = cat([json_bytes_raw, Bytes::makei(pad, _ => b' ')])
+  let bin_pad = (4 - bin.length() % 4) % 4
+  let bin_padded = cat([bin, Bytes::makei(bin_pad, _ => b'\x00')])
+  let total = 12 + 8 + json_bytes.length() + 8 + bin_padded.length()
+  cat([
+      u32b(0x46546C67U) + u32b(2U) + u32b(total.reinterpret_as_uint()),
+      u32b(json_bytes.length().reinterpret_as_uint()) + u32b(0x4E4F534AU),
+      json_bytes,
+      u32b(bin_padded.length().reinterpret_as_uint()) + u32b(0x004E4942U),
+      bin_padded,
+    ])
+}
+
+///| 构造并加载,返回材质(dataURI 贴图断言共用入口)
+fn load_textured_mat_from_glb(
+  images_json : String,
+  bin_extra : Bytes,
+) -> @core.Material raise Error {
+  // 本包 pub 函数用限定调用(编译器建议),不加新警告
+  let root = @loaders.load_glb(build_textured_glb(images_json, bin_extra))
+  @loaders.find_node_by_name(root, "tri").unwrap().mesh.unwrap().material
+}
+
+test "load_glb:dataURI PNG 贴图像素断言" {
+  let m = load_textured_mat_from_glb(
+      "{\"uri\":\"data:image/png;base64," + b64png + "\"}",
+      Bytes::makei(0, _ => b'\x00'),
+    )
+  let t = m.map.unwrap()
+  // glTF 默认 wrap=REPEAT、image.mbt 出口标 SRGB(两路汇合后的公共语义)
+  debug_inspect(t.wrap_s is @core.Wrapping::Repeat, content="true")
+  debug_inspect(t.wrap_t is @core.Wrapping::Repeat, content="true")
+  debug_inspect(t.color_space is @core.ColorSpace::SRGB, content="true")
+  let src = t.source.unwrap()
+  debug_inspect(src.width, content="1")
+  debug_inspect(src.height, content="2")
+  debug_inspect(src.mips.length(), content="2")
+  debug_inspect(src.mips[0].length(), content="8")
+  // mip0 逐字节:橙 (255,128,0,255) + 蓝 (0,64,255,255)
+  let expect : Array[Int] = [255, 128, 0, 255, 0, 64, 255, 255]
+  for i in 0..<8 {
+    debug_inspect(
+      src.mips[0][i].to_int() & 0xFF,
+      content=expect[i].to_string(),
+    )
+  }
+  // mip1(1×1):y 向两行盒式平均 → (128,96,128,255)
+  debug_inspect(src.mips[1].length(), content="4")
+  debug_inspect((src.mips[1][0].to_int() & 0xFF), content="128")
+  debug_inspect((src.mips[1][1].to_int() & 0xFF), content="96")
+  debug_inspect((src.mips[1][2].to_int() & 0xFF), content="128")
+  debug_inspect((src.mips[1][3].to_int() & 0xFF), content="255")
+}
+
+test "load_glb:dataURI JPEG 贴图加载与像素容差" {
+  let m = load_textured_mat_from_glb(
+      "{\"uri\":\"data:image/jpeg;base64," + b64jpg + "\"}",
+      Bytes::makei(0, _ => b'\x00'),
+    )
+  let src = m.map.unwrap().source.unwrap()
+  debug_inspect(src.width, content="2")
+  debug_inspect(src.height, content="2")
+  debug_inspect(src.mips.length(), content="2")
+  debug_inspect(src.mips[0].length(), content="16")
+  // 纯色 (200,100,50),四像素同值;JPEG 有损按 ±8 容差,alpha 恒 255
+  for p in 0..<4 {
+    let r = src.mips[0][p * 4].to_int() & 0xFF
+    let g = src.mips[0][p * 4 + 1].to_int() & 0xFF
+    let b = src.mips[0][p * 4 + 2].to_int() & 0xFF
+    let a = src.mips[0][p * 4 + 3].to_int() & 0xFF
+    debug_inspect((r - 200).abs() <= 8, content="true")
+    debug_inspect((g - 100).abs() <= 8, content="true")
+    debug_inspect((b - 50).abs() <= 8, content="true")
+    debug_inspect(a, content="255")
+  }
+}
+
+test "load_glb:bufferView 贴图路径回归(与 dataURI 汇合同一解码出口)" {
+  // 同一 PNG 夹具放 BIN 块走 bufferView+mimeType,像素须与 dataURI 路径一致
+  let png_bytes = @base64.decode(b64png)
+  let m = load_textured_mat_from_glb(
+      "{\"bufferView\":3,\"mimeType\":\"image/png\"}",
+      png_bytes,
+    )
+  let src = m.map.unwrap().source.unwrap()
+  debug_inspect(src.width, content="1")
+  debug_inspect(src.height, content="2")
+  debug_inspect(src.mips[0].length(), content="8")
+  debug_inspect((src.mips[0][0].to_int() & 0xFF), content="255")
+  debug_inspect((src.mips[0][1].to_int() & 0xFF), content="128")
+  debug_inspect((src.mips[0][4].to_int() & 0xFF), content="0")
+  debug_inspect((src.mips[0][6].to_int() & 0xFF), content="255")
+}
+
+test "load_glb:dataURI 非法前缀报错" {
+  let empty = Bytes::makei(0, _ => b'\x00')
+  // 非 image/png|jpeg 的 mime、外部 http/相对引用、缺 ;base64 编码标注
+  let cases = [
+    "{\"uri\":\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\"}",
+    "{\"uri\":\"http://example.com/tex.png\"}",
+    "{\"uri\":\"textures/hull.png\"}",
+    "{\"uri\":\"data:image/png,notbase64payload\"}",
+    "{\"uri\":\"data:;base64,AAAA\"}",
+  ]
+  for c in cases {
+    let caught = try {
+      let _ = load_textured_mat_from_glb(c, empty)
+      false
+    } catch {
+      _ => true
+    }
+    debug_inspect(caught, content="true")
+  }
+}
+
+test "load_glb:坏 base64 报错(非法字符/填充错位/空 payload)" {
+  let empty = Bytes::makei(0, _ => b'\x00')
+  let cases = [
+    "data:image/png;base64,!!!!", // 非法字符 → Malformed
+    "data:image/png;base64,=AAA", // 填充不在末尾 → Malformed
+    "data:image/png;base64,QQ=Q", // 填充居中 → Malformed
+    "data:image/png;base64,", // 空 payload → 解码成功但 PNG 解码失败
+  ]
+  for c in cases {
+    let caught = try {
+      let _ = load_textured_mat_from_glb(
+          "{\"uri\":\"" + c + "\"}",
+          empty,
+        )
+      false
+    } catch {
+      _ => true
+    }
+    debug_inspect(caught, content="true")
+  }
+}
+
+test "load_glb:images 既无 bufferView 也无 uri 报错" {
+  let empty = Bytes::makei(0, _ => b'\x00')
+  let caught = try {
+    let _ = load_textured_mat_from_glb("{}", empty)
+    false
+  } catch {
+    _ => true
+  }
+  debug_inspect(caught, content="true")
+}
+
+test "load_glb:images.uri 非字符串报错" {
+  let empty = Bytes::makei(0, _ => b'\x00')
+  let caught = try {
+    let _ = load_textured_mat_from_glb("{\"uri\":123}", empty)
+    false
+  } catch {
+    _ => true
+  }
+  debug_inspect(caught, content="true")
+}
