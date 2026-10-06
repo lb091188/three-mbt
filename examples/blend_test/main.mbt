@@ -5,17 +5,22 @@
 //   ① 半透明盒前后叠:白不透明底板 + 透明蓝盒(z=-4)+ 透明绿盒(z=-2)
 //      —— 透明桶 B2F,绿(近)后画叠在蓝上,再透出白底;
 //   ② 加法混合叠不透明底:灰底板 + AdditiveBlending 黄盒(z=-4,写深关);
-//   ③ 挖深对照(depthWrite=true):透明紫薄盒(z=-4)写深 + 长红盒
-//      (z=-3..-8,中心 -5.5)后画 —— 红盒远端面片元比紫盒写下的深度远,
-//      depth test 剔除,远半截"被挖掉"(预期可见缺陷,作对照);
-//   ④ depthWrite=false 不挖深度:同款青薄盒但 depth_write=false + 同款
-//      长红盒 —— 红盒完整(近/远端面都参与混合)。
+//   ③ 挖深对照(depthWrite=true):透明紫薄盒(z=-5.5,视深远)写深 +
+//      长红盒(z=-1..-6,中心 -3.5)后画 —— 透明桶 B2F 视深降序,紫盒
+//      先画写深;红盒没入紫盒背后的远端片元比紫盒写下的深度远,
+//      depth test 剔除,"被挖掉"(预期可见缺陷,作对照);
+//   ④ depthWrite=false 不挖深度:同款青薄盒(z=-5.5)但 depth_write=false
+//      + 同款长红盒 —— 红盒完整(近/远端都参与混合)。
+//      两列底板后移到 z=-7:底板是不透明桶先画写深,若压在长盒远端
+//      (z≤底板近面)会把两列的远端一起剔掉,毁掉对照。
 // 环境变量:
 //   BLEND_TEST_MAX_FRAMES  帧数上限(默认 900 ≈ 15s,到帧正常退出)
 //   BLEND_TEST_SHOT_FRAME  截图帧(默认 480 ≈ 8s,import -window root)
 //   BLEND_TEST_BAIL_MS     兜底退出(默认 25000)
 // 控制台打印:SETUP(四组材质字段与生效管线状态),每 60 帧 STATE,
-// 退出 SUMMARY。真机 PIL 断言与截图验收不在本次(编译通过即可)。
+// 退出 SUMMARY。截图交 PIL 断言(见仓库提交记录的验收方式):
+// ③ 梁红像素止于紫盒近面投影线(视深排序 B2F 下写深盒先画生效),
+// ④ 梁达模型远端顶角 —— "③挖④完整" 的像素差异已真机锁定。
 
 ///|
 #borrow(widget)
@@ -197,11 +202,13 @@ fn main raise {
     AdditiveBlending,
     false,
   )
-  // ③ 挖深对照:紫薄盒写深 + 长红盒(后画远端面被剔 → 远半截消失)
-  ignore(mk_plate(1.1, -6.0, "#111827", "plate-dark"))
+  // ③ 挖深对照:紫薄盒(z=-5.5)视深更长红盒(中心 -3.5)远,B2F 先画
+  //    写深;长盒后画,没入紫盒背后的远端被剔 → 远半截消失。
+  //    底板移到 z=-7 让出长盒远端(z 到 -6)的射线位,不透明写深不越权遮挡
+  ignore(mk_plate(1.1, -7.0, "#111827", "plate-dark"))
   let sharp_purple = mk_box(
     1.1,
-    -4.0,
+    -5.5,
     "#a855f7",
     "sharp-purple",
     true,
@@ -209,10 +216,10 @@ fn main raise {
     true,
   )
   // ④ depthWrite=false:同款青薄盒不写深 + 同款长红盒(完整混合)
-  ignore(mk_plate(3.3, -6.0, "#111827", "plate-dark2"))
+  ignore(mk_plate(3.3, -7.0, "#111827", "plate-dark2"))
   let soft_cyan = mk_box(
     3.3,
-    -4.0,
+    -5.5,
     "#06b6d4",
     "soft-cyan",
     true,
@@ -224,8 +231,9 @@ fn main raise {
     hex : String,
     name : String,
   ) -> @core.Object3D {
-    // 长盒 z∈[-3,-8](中心 -5.5):中心比薄盒远 → B2F 后画;
-    // 近端面视深 3 < 薄盒写深(≈4..5)通过,远端面视深 8 被剔(对照组)
+    // 长盒 z∈[-1,-6](中心 -3.5):中心比写深薄盒(z=-5.5)近 → B2F 后画
+    // (透明桶视深降序,远者先画);没入薄盒背后的远端片元比薄盒写下的
+    // 深度远,depth test 剔除(③被挖);depth_write=false 时无深可挡(④完整)
     let m = @core.Material::basic(@math3d.Color::from_hex(hex).unwrap())
     m.transparent = true
     m.blending = NormalBlending
@@ -233,7 +241,7 @@ fn main raise {
     m.opacity = 0.6
     let o = @core.Mesh::new(@core.BufferGeometry::box(1.0, 1.0, 5.0), m)
     o.name = name
-    o.position = @math3d.Vector3::new(x, 0.0, -5.5)
+    o.position = @math3d.Vector3::new(x, 0.0, -3.5)
     scene.add(o)
     o
   }
