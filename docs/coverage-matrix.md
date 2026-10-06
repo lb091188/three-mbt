@@ -4,7 +4,8 @@
 
 - ✅ 已迁移 · 🟡 部分迁移 · ❌ 未开始
 - 「位置」列指 three-native 中的实现包;three.js 的 cameras/materials/textures 在本库按数据层归入 `core` 包,几何生成器与光源独立成包
-- **每版发布同步刷新本表**(0.1.3 起执行,实现计划 §3.2.5 发版流程纪律);最近刷新:0.1.3(A1–A8、PointerLock、Raycaster、dataURI、A9 透明排序落地后)
+- 示例资产根:`STEEL_ASSETS_ROOT` 环境变量优先(0.1.3 起,读真实素材的 glb_viewer/map_lightup/shadow_test/textured_plane 四示例),未设/空回退内置默认路径并向 stderr 打一条警告;全部示例清单见 [README.mbt.md](README.mbt.md)
+- **每版发布同步刷新本表**(0.1.3 起执行,实现计划 §3.2.5 发版流程纪律);最近刷新:0.1.3(A1–A8、PointerLock、Raycaster、dataURI、A9 透明排序、示例资产环境变量落地后)
 
 | 模块 | 位置 | 状态 | 已迁移 | 差距 |
 |---|---|---|---|---|
