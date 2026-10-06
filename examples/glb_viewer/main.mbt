@@ -1,6 +1,7 @@
 // glb_viewer:A2 GLB 加载器验收 —— 加载真实坦克 bt7.glb(28 节点/24 mesh/
 // 顶点色迷彩/履带轮 extras),转台展示;t=4s 截图取证,15s 退出。
 // 同时打日志:节点/三角形/extras 统计,验证 turret/gun/muzzle 可按名找到。
+// 资产根经环境变量 STEEL_ASSETS_ROOT 覆盖(未设回退本机默认路径,stderr 打警告)。
 
 #borrow(widget)
 extern "c" fn ffi_gtk_widget_get_window(widget : UInt64) -> UInt64 = "gtk_widget_get_window"
@@ -61,6 +62,19 @@ fn read_file(path : String) -> Bytes raise Error {
   buf
 }
 
+// 资产根:环境变量 STEEL_ASSETS_ROOT 优先;未设/空回退默认路径并打 stderr 警告
+fn assets_root() -> String {
+  match @env.get_env_var("STEEL_ASSETS_ROOT") {
+    Some(v) if v != "" => v
+    _ => {
+      eprintln(
+        "[glb_viewer] STEEL_ASSETS_ROOT 未设, 回退默认资产根 /home/lkyh/ownCode/steel-front(跨机请设该变量指向 steel-front 主仓)",
+      )
+      "/home/lkyh/ownCode/steel-front"
+    }
+  }
+}
+
 fn count_tris(root : @core.Object3D) -> Int {
   let tris = Ref(0)
   root.traverse(fn(o) {
@@ -76,7 +90,7 @@ fn count_tris(root : @core.Object3D) -> Int {
 fn main raise {
   logln("---- glb_viewer 启动 ----")
   let glb_bytes = read_file(
-      "/home/lkyh/ownCode/steel-front/client/assets/models/bt7.glb",
+      assets_root() + "/client/assets/models/bt7.glb",
     ) catch {
     e => {
       logln("读 bt7.glb 失败: \{e}")

@@ -2,6 +2,7 @@
 // 红盒(对照:白纹理回退路径)。
 // 验收:地面呈草绿且可见纹理重复(repeat 6×6)与斜视角各向异性;
 // 红盒保持纯色受光;t=4s 截图取证,15s 自动退出。
+// 资产根经环境变量 STEEL_ASSETS_ROOT 覆盖(未设回退本机默认路径,stderr 打警告)。
 
 #borrow(widget)
 extern "c" fn ffi_gtk_widget_get_window(widget : UInt64) -> UInt64 = "gtk_widget_get_window"
@@ -73,6 +74,19 @@ fn read_file(path : String) -> Bytes raise Error {
   buf
 }
 
+///| 资产根:环境变量 STEEL_ASSETS_ROOT 优先;未设/空回退默认路径并打 stderr 警告
+fn assets_root() -> String {
+  match @env.get_env_var("STEEL_ASSETS_ROOT") {
+    Some(v) if v != "" => v
+    _ => {
+      eprintln(
+        "[textured_plane] STEEL_ASSETS_ROOT 未设, 回退默认资产根 /home/lkyh/ownCode/steel-front(跨机请设该变量指向 steel-front 主仓)",
+      )
+      "/home/lkyh/ownCode/steel-front"
+    }
+  }
+}
+
 fn main raise {
   if !@yue.initialize() {
     println("yue init 失败")
@@ -81,7 +95,7 @@ fn main raise {
   @wgpu_mbt.require_native()
   // ---- 资产:草地纹理(对齐 terrain.js:62-71 的用法)----
   let grass_bytes = read_file(
-      "/home/lkyh/ownCode/steel-front/client/assets/textures/grass.jpg",
+      assets_root() + "/client/assets/textures/grass.jpg",
     ) catch {
     e => {
       println("读 grass.jpg 失败: \{e}")

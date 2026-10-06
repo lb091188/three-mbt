@@ -109,6 +109,24 @@ Geometry generators and lights live in two more packages, add them as needed: `N
 |---|---|---|
 | [cube3d](examples/cube3d/main.mbt) | Rotating cube in a yue window: scene, camera and renderer end to end | `moon run examples/cube3d` |
 | [yue_wgpu_window](examples/yue_wgpu_window/main.mbt) | wgpu surface attached to a yue window (integration spike) | `moon run examples/yue_wgpu_window` |
+| [lit_cube](examples/lit_cube/main.mbt) | Lighting pipeline: Lambert vs Phong cubes under directional + ambient light | `moon run examples/lit_cube` |
+| [obj_viewer](examples/obj_viewer/main.mbt) | OBJ loader + orbit camera (drag to rotate, wheel to zoom) | `moon run examples/obj_viewer` |
+| [textured_plane](examples/textured_plane/main.mbt) | A1 texture pipeline: repeating grass ground plane + untextured red box control | `moon run examples/textured_plane` |
+| [glb_viewer](examples/glb_viewer/main.mbt) | A2 GLB loader: real tank model on a turntable | `moon run examples/glb_viewer` |
+| [pbr_check](examples/pbr_check/main.mbt) | A3 material fallback: PBR → Lambert/Phong side by side | `moon run examples/pbr_check` |
+| [map_lightup](examples/map_lightup/main.mbt) | Milestone composite: heightmap terrain + grass texture + GLB tank + hemisphere/directional light + fog | `moon run examples/map_lightup` |
+| [lines_test](examples/lines_test/main.mbt) | A7 lines: grid + polyline + dynamic vertex updates | `moon run examples/lines_test` |
+| [shadow_test](examples/shadow_test/main.mbt) | A5 directional-light shadows sweeping over boxes and a tank | `moon run examples/shadow_test` |
+| [sprite_test](examples/sprite_test/main.mbt) | A8 billboards + particle fountain | `moon run examples/sprite_test` |
+| [input_test](examples/input_test/main.mbt) | A9 input pump + camera controller: WASD / drag / wheel | `moon run examples/input_test` |
+| [input_diag](examples/input_diag/main.mbt) | layer-by-layer diagnostics for wgpu × GTK event handling | `moon run examples/input_diag` |
+| [window_host](examples/window_host/main.mbt) | host independence: a non-yue window stack (wzzc-dev/window) driving the same renderer | `moon run examples/window_host` |
+| [cube3d_win](examples/cube3d_win/main.mbt) | Windows end to end: whole-window HWND → D3D12 surface | `moon run examples/cube3d_win` (Windows) |
+| [x11_overlay_probe](examples/x11_overlay_probe/main.mbt) | experiment archive: can native widgets overlay the wgpu surface? (evidence: no) | `moon run examples/x11_overlay_probe` |
+| [ai_ipc](examples/ai_ipc/main.mbt) | AI worker as a separate process: async.process spawn + stdio JSON-L | `moon run examples/ai_ipc` (verified on Windows) |
+| [yue_async_int](examples/yue_async_int/main.mbt) | async event loop integrated into the yue main loop | `moon run examples/yue_async_int` (verified on Windows) |
+
+Examples that load real assets from the steel-front repo (`glb_viewer` / `map_lightup` / `shadow_test` / `textured_plane`) take the asset root from the `STEEL_ASSETS_ROOT` environment variable; when unset they fall back to the built-in default path and print a warning to stderr.
 
 ## Capabilities & limitations
 

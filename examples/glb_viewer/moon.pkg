@@ -1,5 +1,6 @@
 import {
   "NoahLiu/moonbit-libyue/yue",
+  "moonbitlang/core/env",
   "NoahLiu/three-native/math3d",
   "NoahLiu/three-native/core",
   "NoahLiu/three-native/lights",

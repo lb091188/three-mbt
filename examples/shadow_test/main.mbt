@@ -2,6 +2,7 @@
 // 半球光(天淡蓝/地土黄)+ 方向光(暖白斜射,cast_shadow,map_size 1024,
 // 正交视锥 ±28)。坦克缓慢自转(阴影随之扫过地面),240 帧自然退出,
 // 第 190 帧截图取证(存 /tmp/shadow_test.png)。
+// 资产根经环境变量 STEEL_ASSETS_ROOT 覆盖(未设回退本机默认路径,stderr 打警告)。
 
 ///|
 #borrow(widget)
@@ -84,6 +85,20 @@ fn read_file(path : String) -> Bytes raise Error {
 }
 
 ///|
+/// 资产根:环境变量 STEEL_ASSETS_ROOT 优先;未设/空回退默认路径并打 stderr 警告
+fn assets_root() -> String {
+  match @env.get_env_var("STEEL_ASSETS_ROOT") {
+    Some(v) if v != "" => v
+    _ => {
+      eprintln(
+        "[shadow_test] STEEL_ASSETS_ROOT 未设, 回退默认资产根 /home/lkyh/ownCode/steel-front(跨机请设该变量指向 steel-front 主仓)",
+      )
+      "/home/lkyh/ownCode/steel-front"
+    }
+  }
+}
+
+///|
 /// 立一个箱子(lambert,位置为箱底中心)
 fn add_box(
   scene : @core.Scene,
@@ -110,7 +125,7 @@ fn main raise {
   logln("---- shadow_test 启动 ----")
   // ---- 坦克:bt7.glb(同 glb_viewer)----
   let glb_bytes = read_file(
-    "/home/lkyh/ownCode/steel-front/client/assets/models/bt7.glb",
+    assets_root() + "/client/assets/models/bt7.glb",
   ) catch {
     e => {
       logln("读 bt7.glb 失败: \{e}")

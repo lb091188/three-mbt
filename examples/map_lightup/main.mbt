@@ -3,7 +3,8 @@
 // 草地纹理平铺(世界坐标 UV/Repeat)+ bt7.glb 坦克贴地 +
 // 半球光(天淡蓝/地土黄)+ 方向光(暖白斜射)+ 线性雾(远处融进天色,
 // scene.background 与雾同色)。相机绕地形中心缓慢环绕,180 帧自然退出。
-// 资产均取自 steel-front 主仓(只读):client/assets/...。
+// 资产均取自 steel-front 主仓(只读):client/assets/...。资产根经环境
+// 变量 STEEL_ASSETS_ROOT 覆盖(未设回退本机默认路径,stderr 打警告)。
 
 #borrow(widget)
 extern "c" fn ffi_gtk_widget_get_window(widget : UInt64) -> UInt64 = "gtk_widget_get_window"
@@ -75,6 +76,19 @@ fn read_file(path : String) -> Bytes raise Error {
   buf
 }
 
+///| 资产根:环境变量 STEEL_ASSETS_ROOT 优先;未设/空回退默认路径并打 stderr 警告
+fn assets_root() -> String {
+  match @env.get_env_var("STEEL_ASSETS_ROOT") {
+    Some(v) if v != "" => v
+    _ => {
+      eprintln(
+        "[map_lightup] STEEL_ASSETS_ROOT 未设, 回退默认资产根 /home/lkyh/ownCode/steel-front(跨机请设该变量指向 steel-front 主仓)",
+      )
+      "/home/lkyh/ownCode/steel-front"
+    }
+  }
+}
+
 ///| 高程图双线性采样:像素坐标 fx/fy∈[0,res-1] → u16 值(0..65535)
 fn sample_bilinear(
   px : FixedArray[Int],
@@ -114,7 +128,7 @@ fn main raise {
   let uv_scale = 10.0 // 草地平铺尺度:10 世界单位/纹理重复
   // ---- 高程图:PNG16 精确解码 + 对 PIL 已知值核验 ----
   let hm_bytes = read_file(
-      "/home/lkyh/ownCode/steel-front/client/assets/maps/l01-encounter/heightmap.png",
+      assets_root() + "/client/assets/maps/l01-encounter/heightmap.png",
     ) catch {
     e => {
       logln("读 heightmap.png 失败: \{e}")
@@ -205,7 +219,7 @@ fn main raise {
   )
   // ---- 草地纹理(Repeat 平铺,世界坐标 UV 由 heightfield 生成)----
   let grass_bytes = read_file(
-      "/home/lkyh/ownCode/steel-front/client/assets/textures/grass.jpg",
+      assets_root() + "/client/assets/textures/grass.jpg",
     ) catch {
     e => {
       logln("读 grass.jpg 失败: \{e}")
@@ -223,7 +237,7 @@ fn main raise {
   grass.anisotropy = 8
   // ---- 坦克:bt7.glb(同 glb_viewer)----
   let glb_bytes = read_file(
-      "/home/lkyh/ownCode/steel-front/client/assets/models/bt7.glb",
+      assets_root() + "/client/assets/models/bt7.glb",
     ) catch {
     e => {
       logln("读 bt7.glb 失败: \{e}")
