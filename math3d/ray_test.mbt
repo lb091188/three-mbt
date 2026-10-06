@@ -259,6 +259,45 @@ test "Ray intersect_triangle(watertight,含背面剔除)" {
 }
 
 ///|
+test "Ray intersect_triangle 共享边不漏(watertight)" {
+  // 两三角形共享 x=0 竖直边,射线恰穿共享边中点 (0,0,-5):朴素
+  // Möller–Trumbore 两侧独立求值存在浮点缝隙会双双漏判,watertight
+  // 剪切空间边函数对共享边求值一致 —— 精确整数坐标下两侧都应命中
+  let ray = @math3d.Ray::new(
+    @math3d.Vector3::zero(),
+    @math3d.Vector3::new(0.0, 0.0, -1.0),
+  )
+  let t1 = (
+    @math3d.Vector3::new(-1.0, -1.0, -5.0),
+    @math3d.Vector3::new(0.0, -1.0, -5.0),
+    @math3d.Vector3::new(0.0, 1.0, -5.0),
+  )
+  let t2 = (
+    @math3d.Vector3::new(1.0, -1.0, -5.0),
+    @math3d.Vector3::new(0.0, 1.0, -5.0),
+    @math3d.Vector3::new(0.0, -1.0, -5.0),
+  )
+  let hit1 = ray.intersect_triangle(t1.0, t1.1, t1.2, true)
+  let hit2 = ray.intersect_triangle(t2.0, t2.1, t2.2, true)
+  debug_inspect(hit1 is Some(_) && hit2 is Some(_), content="true")
+  debug_inspect(hit1.unwrap().z, content="-5")
+  debug_inspect(hit2.unwrap().z, content="-5")
+  // 射线对准共享边端点 (0,-1,-5):两侧顶点命中同样不漏
+  let corner = @math3d.Ray::new(
+    @math3d.Vector3::new(0.0, -1.0, 0.0),
+    @math3d.Vector3::new(0.0, 0.0, -1.0),
+  )
+  debug_inspect(
+    corner.intersect_triangle(t1.0, t1.1, t1.2, true).unwrap().z,
+    content="-5",
+  )
+  debug_inspect(
+    corner.intersect_triangle(t2.0, t2.1, t2.2, true) is Some(_),
+    content="true",
+  )
+}
+
+///|
 test "Ray apply_matrix4/equals" {
   let r = @math3d.Ray::new(
     @math3d.Vector3::zero(),

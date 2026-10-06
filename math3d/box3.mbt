@@ -1,7 +1,7 @@
 // three.js Box3 迁移:轴对齐包围盒,不可变风格。
 // 未迁:setFromBufferAttribute/setFromObject/expandByObject(依赖
-// BufferAttribute/Object3D,属 core 层)、intersectsTriangle(依赖
-// Triangle,待其迁移后补)。
+// BufferAttribute/Object3D,属 core 层)、intersectsTriangle(Triangle
+// 已迁至 math3d/triangle.mbt,本测试待补)。
 
 ///| 轴对齐包围盒(min ≤ max;空盒 min=+∞、max=-∞)
 pub(all) struct Box3 {
