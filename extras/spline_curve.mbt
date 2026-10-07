@@ -46,6 +46,16 @@ pub impl Curve2 for SplineCurve with fn get_point(
   )
 }
 
+///| 样条曲线在 CurvePath 里的采样分辨率 = divisions×点数(r186 三元组
+///| isSplineCurve 分支:`divisions * curve.points.length`;
+///| Curve2.get_points_resolution 覆写)
+pub impl Curve2 for SplineCurve with fn get_points_resolution(
+  self,
+  divisions : Int,
+) -> Int {
+  divisions * self.points.length()
+}
+
 pub extend SplineCurve with Curve2::{
   get_point,
   get_lengths,
@@ -56,4 +66,5 @@ pub extend SplineCurve with Curve2::{
   get_spaced_points,
   get_tangent,
   get_tangent_at,
+  get_points_resolution,
 }

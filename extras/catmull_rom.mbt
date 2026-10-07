@@ -210,6 +210,21 @@ pub impl Curve3 for CatmullRomCurve3 with fn get_point(
   )
 }
 
+///| isCatmullRomCurve3 旗标为真(r186 字段;ExtrudeGeometry 沿路径
+///| 挤出据此判闭合;Curve3.is_catmull_rom_curve3 覆写)
+pub impl Curve3 for CatmullRomCurve3 with fn is_catmull_rom_curve3(
+  _self : CatmullRomCurve3,
+) -> Bool {
+  true
+}
+
+///| closed 字段(r186;Curve3.is_closed 覆写)
+pub impl Curve3 for CatmullRomCurve3 with fn is_closed(
+  self : CatmullRomCurve3,
+) -> Bool {
+  self.closed
+}
+
 pub extend CatmullRomCurve3 with Curve3::{
   get_point,
   get_lengths,
@@ -221,4 +236,6 @@ pub extend CatmullRomCurve3 with Curve3::{
   get_tangent,
   get_tangent_at,
   compute_frenet_frames,
+  is_catmull_rom_curve3,
+  is_closed,
 }

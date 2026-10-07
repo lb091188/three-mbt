@@ -43,6 +43,13 @@ pub trait Curve2 {
   fn get_tangent(Self, Double) -> @math3d.Vector2 = _
   ///| 等距切向(r186 getTangentAt)
   fn get_tangent_at(Self, Double) -> @math3d.Vector2 = _
+  ///| 单曲线在 CurvePath 里的采样分辨率(r186 CurvePath.getPoints 的
+  ///| 类型三元组:椭圆曲线 divisions×2、直线曲线 1、样条曲线
+  ///| divisions×点数、其余 divisions)。【最小附加补全记档】CurvePath
+  ///| 持 Array[Curve2] 无法做类型下行的 isEllipseCurve 等旗标查询,
+  ///| r186 的三元组分辨率策略收拢为各曲线类按需覆写的单个面方法,
+  ///| 对既有曲线行为零变化(仅默认实现=divisions)
+  fn get_points_resolution(Self, Int) -> Int = _
 }
 
 ///| 3D 曲线抽象(r186 Curve 的 Vector3 族;含 Frenet 标架)
@@ -71,6 +78,14 @@ pub trait Curve3 {
     Int,
     Bool,
   ) -> FrenetFrames = _
+  ///| 是否为 CatmullRomCurve3(r186 isCatmullRomCurve3 旗标;
+  ///| ExtrudeGeometry 沿路径挤出时据此取 closed 字段闭合帧)。
+  ///| 【最小附加补全记档】同上:泛型 [T : Curve3] 无法下行取 closed,
+  ///| 旗标收拢为默认 false 的 trait 面,CatmullRomCurve3 覆写
+  fn is_catmull_rom_curve3(Self) -> Bool = _
+  ///| 曲线是否闭合(r186 closed 字段;仅 CatmullRomCurve3 覆写为字段值,
+  ///| 其余曲线默认 false —— 与各曲线类无 closed 概念一致)
+  fn is_closed(Self) -> Bool = _
 }
 
 ///| Frenet 标架组(r186 computeFrenetFrames 返回的
@@ -176,6 +191,14 @@ impl Curve2 with fn get_tangent_at(
   self.get_tangent(t)
 }
 
+///| Curve2.get_points_resolution 默认:divisions(r186 三元组的兜底分支)
+impl Curve2 with fn get_points_resolution(
+  _self,
+  divisions : Int,
+) -> Int {
+  divisions
+}
+
 // ---------------------------------------------------------------------------
 // Curve3 默认算法(r186 Curve 同名方法逐字)
 // ---------------------------------------------------------------------------
@@ -265,6 +288,16 @@ impl Curve3 with fn get_tangent_at(
   self.get_tangent(t)
 }
 
+///| Curve3.is_catmull_rom_curve3 默认 false(r186 未标记曲线同理)
+impl Curve3 with fn is_catmull_rom_curve3(_self) -> Bool {
+  false
+}
+
+///| Curve3.is_closed 默认 false(r186 仅 CatmullRomCurve3 有 closed)
+impl Curve3 with fn is_closed(_self) -> Bool {
+  false
+}
+
 impl Curve3 with fn compute_frenet_frames(
   self,
   segments : Int,
@@ -345,7 +378,8 @@ impl Curve3 with fn compute_frenet_frames(
 ///| 弧长表上的 u→t 映射(r186 getUtoTmapping 核心:目标弧长处二分 +
 ///| 段内线性插值;distance 给出时直接以 distance 为目标弧长 —— r186
 ///| `if ( distance )` 真值语义:null/0/NaN 均回落 u×总长分支,逐字对齐)
-fn uto_t_mapping(
+///| pub 供 curve_path.mbt 的 CurvePath 弧长化方法复用(同包跨文件)
+pub fn uto_t_mapping(
   arc_lengths : Array[Double],
   u : Double,
   distance : Double?,

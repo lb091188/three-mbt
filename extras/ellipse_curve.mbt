@@ -99,6 +99,15 @@ pub impl Curve2 for EllipseCurve with fn get_point(
   @math3d.Vector2::new(x, y)
 }
 
+///| 椭圆曲线在 CurvePath 里的采样分辨率 = divisions×2(r186 三元组
+///| isEllipseCurve 分支;Curve2.get_points_resolution 覆写)
+pub impl Curve2 for EllipseCurve with fn get_points_resolution(
+  _self : EllipseCurve,
+  divisions : Int,
+) -> Int {
+  divisions * 2
+}
+
 pub extend EllipseCurve with Curve2::{
   get_point,
   get_lengths,
@@ -109,6 +118,7 @@ pub extend EllipseCurve with Curve2::{
   get_spaced_points,
   get_tangent,
   get_tangent_at,
+  get_points_resolution,
 }
 
 ///| 圆弧曲线(r186 ArcCurve:EllipseCurve 的 xRadius=yRadius 特化薄壳)
@@ -149,6 +159,15 @@ pub impl Curve2 for ArcCurve with fn get_point(
   self.ellipse.get_point(t)
 }
 
+///| r186 ArcCurve 是 EllipseCurve 子类,isEllipseCurve 为真 →
+///| 采样分辨率同为 divisions×2(Curve2.get_points_resolution 覆写)
+pub impl Curve2 for ArcCurve with fn get_points_resolution(
+  _self : ArcCurve,
+  divisions : Int,
+) -> Int {
+  divisions * 2
+}
+
 pub extend ArcCurve with Curve2::{
   get_point,
   get_lengths,
@@ -159,4 +178,5 @@ pub extend ArcCurve with Curve2::{
   get_spaced_points,
   get_tangent,
   get_tangent_at,
+  get_points_resolution,
 }

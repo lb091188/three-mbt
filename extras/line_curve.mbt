@@ -57,6 +57,15 @@ pub impl Curve2 for LineCurve with fn get_tangent_at(
   self.get_tangent(u)
 }
 
+///| 直线曲线在 CurvePath 里的采样分辨率 = 1(r186 三元组 isLineCurve
+///| 分支:每段只出端点;Curve2.get_points_resolution 覆写)
+pub impl Curve2 for LineCurve with fn get_points_resolution(
+  _self : LineCurve,
+  _divisions : Int,
+) -> Int {
+  1
+}
+
 pub extend LineCurve with Curve2::{
   get_point,
   get_point_at,
@@ -67,6 +76,7 @@ pub extend LineCurve with Curve2::{
   get_uto_t_mapping,
   get_points,
   get_spaced_points,
+  get_points_resolution,
 }
 
 ///| 3D 线段曲线(r186 LineCurve3:v1→v2)
@@ -133,4 +143,6 @@ pub extend LineCurve3 with Curve3::{
   get_points,
   get_spaced_points,
   compute_frenet_frames,
+  is_catmull_rom_curve3,
+  is_closed,
 }

@@ -44,6 +44,7 @@ pub extend QuadraticBezierCurve with Curve2::{
   get_spaced_points,
   get_tangent,
   get_tangent_at,
+  get_points_resolution,
 }
 
 ///| 3D 二次 Bézier 曲线(r186 QuadraticBezierCurve3)
@@ -89,6 +90,8 @@ pub extend QuadraticBezierCurve3 with Curve3::{
   get_tangent,
   get_tangent_at,
   compute_frenet_frames,
+  is_catmull_rom_curve3,
+  is_closed,
 }
 
 ///| 2D 三次 Bézier 曲线(r186 CubicBezierCurve:v0/v1/v2 控制/v3)
@@ -135,6 +138,7 @@ pub extend CubicBezierCurve with Curve2::{
   get_spaced_points,
   get_tangent,
   get_tangent_at,
+  get_points_resolution,
 }
 
 ///| 3D 三次 Bézier 曲线(r186 CubicBezierCurve3)
@@ -183,4 +187,6 @@ pub extend CubicBezierCurve3 with Curve3::{
   get_tangent,
   get_tangent_at,
   compute_frenet_frames,
+  is_catmull_rom_curve3,
+  is_closed,
 }
