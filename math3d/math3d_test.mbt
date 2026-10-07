@@ -342,3 +342,172 @@ test "Matrix4 apply_direction 变换后归一化(three.js transformDirection)" {
   let d = m.apply_direction(@math3d.Vector3::unit_x())
   debug_inspect((d.x - 1.0).abs() < 0.000001 && d.y == 0.0 && d.z == 0.0, content="true")
 }
+
+// —— textures 基座批:UV 变换矩阵(three.cjs 0.186.0 实跑对拍)——
+// 期望值为 node + three.cjs `new THREE.Matrix3().setUvTransform(...)`
+// .elements 实跑输出(列主序);三角函数项按 f64 容差 1e-12
+// (native libm 与 V8 允许 1 ulp 级差异),纯平移/缩放项无三角参与
+// 本可精确比对,统一走容差断言保持简洁。
+
+///|
+fn m3_close(a : Double, b : Double) -> Bool {
+  (a - b).abs() < 1.0e-12
+}
+
+///| 逐元素对拍(three.cjs elements 数组,列主序 9 元)
+fn m3_elem_close(m : @math3d.Matrix3, want : Array[Double]) -> Bool {
+  if m.e.length() != want.length() {
+    return false
+  }
+  let mut ok = true
+  for i in 0..<want.length() {
+    if !m3_close(m.e[i], want[i]) {
+      ok = false
+    }
+  }
+  ok
+}
+
+///|
+test "Matrix3 make_translation/make_rotation/make_scale 对齐 three.cjs 实跑" {
+  // three.cjs:new THREE.Matrix3().makeTranslation(0.25, 0.5).elements
+  //   = [1,0,0, 0,1,0, 0.25,0.5,1]
+  let mt = @math3d.Matrix3::make_translation(0.25, 0.5)
+  debug_inspect(
+    m3_elem_close(mt, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.25, 0.5, 1.0]),
+    content="true",
+  )
+  // three.cjs:new THREE.Matrix3().makeScale(2.5, 0.75).elements
+  //   = [2.5,0,0, 0,0.75,0, 0,0,1]
+  let ms = @math3d.Matrix3::make_scale(2.5, 0.75)
+  debug_inspect(
+    m3_elem_close(ms, [2.5, 0.0, 0.0, 0.0, 0.75, 0.0, 0.0, 0.0, 1.0]),
+    content="true",
+  )
+  // three.cjs:new THREE.Matrix3().makeRotation(PI/3).elements
+  //   = [0.5000000000000001, 0.8660254037844386, 0,
+  //      -0.8660254037844386, 0.5000000000000001, 0, 0, 0, 1]
+  let mr = @math3d.Matrix3::make_rotation(@math.PI / 3.0)
+  debug_inspect(
+    m3_elem_close(
+      mr,
+      [
+        0.5000000000000001, 0.8660254037844386, 0.0, -0.8660254037844386,
+        0.5000000000000001, 0.0, 0.0, 0.0, 1.0,
+      ],
+    ),
+    content="true",
+  )
+}
+
+///|
+test "set_uv_transform 纯平移/纯缩放对齐 three.cjs 实跑(逐元素)" {
+  // three.cjs:setUvTransform(0.25, 0.5, 1, 1, 0, 0, 0)
+  //   = [1,0,0, 0,1,0, 0.25,0.5,1]
+  let t = @math3d.Matrix3::set_uv_transform(0.25, 0.5, 1.0, 1.0, 0.0, 0.0, 0.0)
+  debug_inspect(
+    m3_elem_close(t, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.25, 0.5, 1.0]),
+    content="true",
+  )
+  // three.cjs:setUvTransform(0, 0, 2.5, 0.75, 0, 0, 0)
+  //   = [2.5,0,0, 0,0.75,0, 0,0,1]
+  let s = @math3d.Matrix3::set_uv_transform(0.0, 0.0, 2.5, 0.75, 0.0, 0.0, 0.0)
+  debug_inspect(
+    m3_elem_close(s, [2.5, 0.0, 0.0, 0.0, 0.75, 0.0, 0.0, 0.0, 1.0]),
+    content="true",
+  )
+}
+
+///|
+test "set_uv_transform 旋转+中心+平铺复合对齐 three.cjs 实跑(逐元素)" {
+  // three.cjs:setUvTransform(0.1, -0.2, 1.5, 2.0, PI/3, 0.5, 0.25)
+  //   = [0.7500000000000002, -1.7320508075688772, 0,
+  //      1.299038105676658, 1.0000000000000002, 0,
+  //      -0.0997595264191645, 0.6660254037844386, 1]
+  let m = @math3d.Matrix3::set_uv_transform(
+    0.1,
+    -0.2,
+    1.5,
+    2.0,
+    @math.PI / 3.0,
+    0.5,
+    0.25,
+  )
+  debug_inspect(
+    m3_elem_close(
+      m,
+      [
+        0.7500000000000002, -1.7320508075688772, 0.0, 1.299038105676658,
+        1.0000000000000002, 0.0, -0.0997595264191645, 0.6660254037844386,
+        1.0,
+      ],
+    ),
+    content="true",
+  )
+  // three.cjs:setUvTransform(0, 0, 1, 1, PI/2, 0.5, 0.5)
+  //   = [6.123233995736766e-17, -1, 0, 1, 6.123233995736766e-17, 0, 0, 1, 1]
+  // (纹理中心 90° 旋转:UV 恰好轴互换,平移项 (0,1))
+  let q = @math3d.Matrix3::set_uv_transform(
+    0.0,
+    0.0,
+    1.0,
+    1.0,
+    @math.PI / 2.0,
+    0.5,
+    0.5,
+  )
+  debug_inspect(
+    m3_elem_close(
+      q,
+      [
+        6.123233995736766e-17, -1.0, 0.0, 1.0, 6.123233995736766e-17, 0.0,
+        0.0, 1.0, 1.0,
+      ],
+    ),
+    content="true",
+  )
+}
+
+///|
+test "set_uv_transform 与 make 族手工复合等值(T·Tc·S·R(-θ)·T-vc 逐步 apply)" {
+  // 复合序 setUvTransform = T(tx,ty)·T(cx,cy)·S(sx,sy)·R(−θ)·T(−cx,−cy)
+  // (旋转角取负,UV 采样坐标语义;复合序已对 three.cjs make 族乘积
+  // 实跑核验 equals 恒等)。用 make_translation/make_rotation/
+  // make_scale 逐步 apply 到采样点,与 set_uv_transform 一次变换
+  // 逐点等值(UV 点以 (u,v,1) 齐次承载,z 分量保持 1)
+  let tx = 0.1
+  let ty = -0.2
+  let sx = 1.5
+  let sy = 2.0
+  let rot = @math.PI / 3.0
+  let cx = 0.5
+  let cy = 0.25
+  let m = @math3d.Matrix3::set_uv_transform(tx, ty, sx, sy, rot, cx, cy)
+  let nc_m = @math3d.Matrix3::make_translation(-cx, -cy)
+  let rn_m = @math3d.Matrix3::make_rotation(-rot)
+  let s_m = @math3d.Matrix3::make_scale(sx, sy)
+  let c_m = @math3d.Matrix3::make_translation(cx, cy)
+  let t_m = @math3d.Matrix3::make_translation(tx, ty)
+  let mut all_ok = true
+  let pts = [
+    (0.0, 0.0),
+    (0.3, 0.7),
+    (1.0, 1.0),
+    (1.25, -0.5),
+  ]
+  for (u, v) in pts {
+    let p = @math3d.Vector3::new(u, v, 1.0)
+    // 右起左乘:先 T(-c),再 R(-θ)、S、T(c)、T(t)
+    let manual = t_m.apply(
+      c_m.apply(s_m.apply(rn_m.apply(nc_m.apply(p)))),
+    )
+    let direct = m.apply(p)
+    if !(m3_close(manual.x, direct.x) &&
+      m3_close(manual.y, direct.y) &&
+      m3_close(manual.z, direct.z) &&
+      m3_close(direct.z, 1.0)) {
+      all_ok = false
+    }
+  }
+  debug_inspect(all_ok, content="true")
+}

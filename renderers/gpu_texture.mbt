@@ -2,6 +2,9 @@
 // 采样器(环绕/过滤/各向异性按 Texture 参数映射)+ bind group。
 // group(1) 布局:binding0 = texture_2d<f32>(FRAGMENT)、binding1 = sampler。
 // 无贴图材质绑 1×1 白纹理(white_texture),lit 管线统一走采样路径。
+// 缓存失效:缓存项记录上传时 texture.source.version 快照,ensure 时
+// version 不一致自动重上传全 mip 链(r186 Source.version 语义);
+// invalidate_texture 手动失效保留,语义等价(直接清缓存项)。
 
 ///| 一份纹理的 GPU 资源(tex/sampler 持引用防回收)
 pub(all) struct GpuTexture {
@@ -9,6 +12,9 @@ pub(all) struct GpuTexture {
   view : @wgpu_mbt.TextureView
   sampler : @wgpu_mbt.Sampler
   bind_group : @wgpu_mbt.BindGroup
+  /// 上传时纹理源 version 快照(tex_cache 失效判定键:
+  /// 与 texture.source.version 不一致即重上传)
+  version : Int
 }
 
 ///| 建 group(1) 的 BGL:纹理 + 采样器(与 uniform 的 group(0) 分离,
@@ -58,18 +64,36 @@ fn mipmap_mode_u32(f : @core.TextureFilter) -> UInt {
   }
 }
 
-///| 上传一张纹理:全 mip 链逐层 write_texture,建采样器与 bind group
+///| 缓存项是否仍有效(纯逻辑,供 wbtest 锁失效判定):
+/// 缓存项 version 快照与纹理源当前 version 一致才命中;
+/// 源为 None 时恒失效(ensure 前置已拒,防御返回)
+fn tex_cache_current(
+  texture : @core.Texture,
+  cached_version : Int,
+) -> Bool {
+  match texture.source {
+    Some(src) => src.version == cached_version
+    None => false
+  }
+}
+
+///| 上传一张纹理:全 mip 链逐层 write_texture,建采样器与 bind group。
+///| 缓存命中要求 version 快照一致;不一致(数据已 set_rgba/needs_update)
+///| 自动重上传全 mip 链(r186 Source.version 驱动语义)
 pub fn WebGPURenderer::ensure_gpu_texture(
   self : WebGPURenderer,
   texture : @core.Texture,
 ) -> GpuTexture raise Error {
-  match self.tex_cache.get(texture.id) {
-    Some(g) => return g
-    None => ()
-  }
   let src = match texture.source {
     Some(s) => s
     None => raise Failure("ensure_gpu_texture: 纹理无像素源(id=\{texture.id})")
+  }
+  match self.tex_cache.get(texture.id) {
+    Some(g) =>
+      if tex_cache_current(texture, g.version) {
+        return g
+      }
+    None => ()
   }
   let usage = @wgpu_mbt.TextureUsage::from_u64(
     @wgpu_mbt.TEXTURE_USAGE_TEXTURE_BINDING |
@@ -118,7 +142,7 @@ pub fn WebGPURenderer::ensure_gpu_texture(
   let _ok_s = bgb.add_sampler(1U, sampler)
   let bind_group = bgb.finish(self.device, self.tex_bgl)
   bgb.free()
-  let g : GpuTexture = { tex, view, sampler, bind_group }
+  let g : GpuTexture = { tex, view, sampler, bind_group, version: src.version }
   self.tex_cache.set(texture.id, g)
   g
 }
@@ -137,8 +161,11 @@ pub fn WebGPURenderer::white_texture(self : WebGPURenderer) -> GpuTexture raise 
   g
 }
 
-///| 纹理像素替换后清缓存(set_rgba 后调;采样参数变更同样需要。
-///| 1×1 白纹理不可变,不适用)
+///| 手动失效纹理缓存:像素数据变更已由 version 快照不一致自动覆盖
+///| (set_rgba/needs_update 后无需调用);本函数语义等价(直接清缓存
+///| 项,下次 ensure 重上传并记录新快照),供采样参数变更
+///| (wrap/filter/anisotropy 不在 version 面)等场景使用。
+///| 1×1 白纹理不可变,不适用
 pub fn WebGPURenderer::invalidate_texture(
   self : WebGPURenderer,
   texture_id : UInt64,

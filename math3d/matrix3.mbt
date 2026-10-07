@@ -93,6 +93,76 @@ pub fn Matrix3::apply(self : Matrix3, v : Vector3) -> Vector3 {
   }
 }
 
+///| 2D 平移变换矩阵(three.js Matrix3.makeTranslation 同式;
+///| UV 点以 (u,v,1) 齐次承载,第三行恒 [0,0,1])
+pub fn Matrix3::make_translation(x : Double, y : Double) -> Matrix3 {
+  let e = Array::make(9, 0.0)
+  e[0] = 1.0
+  e[4] = 1.0
+  e[6] = x
+  e[7] = y
+  e[8] = 1.0
+  { e, }
+}
+
+///| 2D 旋转矩阵(逆时针,three.js Matrix3.makeRotation 同式:
+///| 行主序 [[c,-s],[s,c]],列主序存储 e[0]=c、e[1]=s、e[3]=-s)
+pub fn Matrix3::make_rotation(theta : Double) -> Matrix3 {
+  let c = @math.cos(theta)
+  let s = @math.sin(theta)
+  let e = Array::make(9, 0.0)
+  e[0] = c
+  e[1] = s
+  e[3] = -s
+  e[4] = c
+  e[8] = 1.0
+  { e, }
+}
+
+///| 2D 缩放矩阵(three.js Matrix3.makeScale 同式)
+pub fn Matrix3::make_scale(x : Double, y : Double) -> Matrix3 {
+  let e = Array::make(9, 0.0)
+  e[0] = x
+  e[4] = y
+  e[8] = 1.0
+  { e, }
+}
+
+///| 由 UV 平铺/偏移/旋转参数构造 UV 变换矩阵(three.js
+///| Matrix3.setUvTransform 逐元素展开,r186 同式)。
+///| 复合序 T(tx,ty)·T(cx,cy)·S(sx,sy)·R(−θ)·T(−cx,−cy)
+///| (旋转角取负:UV 变换作用在采样坐标上,几何逆时针 θ 在纹理
+///| 坐标上表现为 R(−θ);已对 three.cjs make 族复合实跑核验恒等)。
+///| 逐元素(列主序 e[col*3+row],c=cos(θ)、s=sin(θ)):
+///| e[0]=sx·c   e[3]=sx·s   e[6]=-sx·(c·cx+s·cy)+cx+tx
+///| e[1]=-sy·s  e[4]=sy·c   e[7]=-sy·(-s·cx+c·cy)+cy+ty
+///| e[2]=0      e[5]=0      e[8]=1
+///| 着色器侧消费(WGSL uv_tr uniform 扩 rotation)留阶段 2
+///| 与 defines 模板同沟,本函数为纯数据层出口。
+pub fn Matrix3::set_uv_transform(
+  tx : Double,
+  ty : Double,
+  sx : Double,
+  sy : Double,
+  rotation : Double,
+  cx : Double,
+  cy : Double,
+) -> Matrix3 {
+  let c = @math.cos(rotation)
+  let s = @math.sin(rotation)
+  let e = Array::make(9, 0.0)
+  e[0] = sx * c
+  e[1] = -sy * s
+  e[2] = 0.0
+  e[3] = sx * s
+  e[4] = sy * c
+  e[5] = 0.0
+  e[6] = -sx * (c * cx + s * cy) + cx + tx
+  e[7] = -sy * (-s * cx + c * cy) + cy + ty
+  e[8] = 1.0
+  { e, }
+}
+
 ///| 相等(精确)
 pub fn Matrix3::equals(self : Matrix3, other : Matrix3) -> Bool {
   for i in 0..<9 {
