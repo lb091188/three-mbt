@@ -73,7 +73,7 @@ pub fn torus_knot(
       indices.push(Int::reinterpret_as_uint(d))
     }
   }
-  { positions, normals, uvs, colors: [], indices }
+  @core.BufferGeometry::make(positions=positions, normals=normals, uvs=uvs, indices=indices)
 }
 
 ///| calculatePositionOnCurve 同式:纽结曲线在参数 u 处的点

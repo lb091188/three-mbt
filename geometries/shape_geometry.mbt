@@ -78,7 +78,7 @@ pub fn shape_geometry(
     indices.push(Int::reinterpret_as_uint(face[2] + index_offset))
   }
 
-  { positions, normals, uvs, colors: [], indices }
+  @core.BufferGeometry::make(positions=positions, normals=normals, uvs=uvs, indices=indices)
 }
 
 ///| 原地逆序(r186 Array.prototype.reverse 的副作用语义:数组长度不变,

@@ -453,7 +453,7 @@ fn build_geometry(
     None => []
   }
   let mat_idx = ji(p, "material")
-  let geo : @core.BufferGeometry = { positions, normals, uvs, colors, indices, }
+  let geo : @core.BufferGeometry = @core.BufferGeometry::make(positions=positions, normals=normals, uvs=uvs, colors=colors, indices=indices)
   (geo, colors.length() > 0, mat_idx)
 }
 

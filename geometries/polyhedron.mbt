@@ -87,7 +87,7 @@ pub fn polyhedron(
       normals.push(n.z)
     }
   }
-  { positions: vertex_buffer, normals, uvs: uv_buffer, colors: [], indices: [] }
+  @core.BufferGeometry::make(positions=vertex_buffer, normals=normals, uvs=uv_buffer)
 }
 
 ///| TetrahedronGeometry:正四面体薄壳(4 面);radius/detail 直传 polyhedron

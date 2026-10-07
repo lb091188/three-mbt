@@ -20,6 +20,11 @@
 //   threshold 世界单位);
 //   intersect_billboard:Particle 世界空间四角 / Sprite 相机朝向四角
 //   的三角求交(公告板拓扑,r186 Points/Sprite raycast 的对应物)。
+// core-B 接线(BufferGeometry 补全后,r186 正式实现替换 core-A 两处
+// 实况适配,详见 intersect_line/raycast_triangles 记档):
+//   Mesh/线求交遍历尊重 geometry.draw_range(start/count 覆盖索引/顶点
+//   区间,默认哨兵=全量,既有行为不变);
+//   预剔除优先用缓存 bounding_sphere(无则现算不落缓存,行为保持)。
 
 ///| 单次命中(three.js Intersection 子集:distance/point/face.normal/object)
 pub(all) struct Intersection {
@@ -179,10 +184,15 @@ fn raycaster_layers_pass(rc : Raycaster, object : Object3D) -> Bool {
 ///| 顶点依次相连、LineSegments topology=2 两两一档,逐段射线-线段
 ///| 最近距离 ≤ threshold 即命中;threshold 为世界单位,与 three.js
 ///| raycaster.params.Line.threshold 同口径)。
-///| r186 Line.raycast 直译,两处依赖 BufferGeometry core-B 补全的面
-///| 按本仓实况适配(记档):drawRange 未迁(全量遍历,drawRange 语义属
-///| 下一批);boundingSphere 预剔除改为现算包含球(盒心+最远顶点距,
-///| 恒含全部顶点 —— 纯剔除优化,不改变命中集)。
+///| r186 Line.raycast 直译。core-A 记档的两处实况适配已随 core-B 数据层
+///| 落地改回正式实现(记档):drawRange 全量遍历 → 尊重 geometry.draw_range
+///| (r186 Line.raycast drawRange 段同式);现算包含球预剔除 → 优先取缓存
+///| bounding_sphere(无则现算 —— 盒心+最远顶点距,与 core-A 临时实现同
+///| 算法)。【与 r186 的偏差记档】r186 球缺失时 computeBoundingSphere()
+///| 会落缓存;本仓粒子/动态折线直接改 positions 数组(particles.mbt
+///| 每帧直写),raycast 落缓存必致下一帧陈旧剔除 —— 故 raycast 侧现算
+///| 不落缓存,显式 compute_bounding_sphere() 才落缓存(直改数组后需
+///| 手动重算,three.js 同口径)。
 ///| 结果按 distance 升序;同距保持遍历序(共享线段端点双段命中双报)
 pub fn Raycaster::intersect_line(
   self : Raycaster,
@@ -273,7 +283,14 @@ fn raycast_mesh(
 }
 
 // 三角遍历(索引/非索引):Mesh 路径与粒子公告板(几何 positions 即世界
-// 四角,节点变换恒等,matrix_world 乘恒等)共用同一套 watertight 求值
+// 四角,节点变换恒等,matrix_world 乘恒等)共用同一套 watertight 求值。
+// core-B 接线(r186 Mesh.raycast 正式实现):世界空间包围球快筛(取缓存,
+// 无则现算不落缓存 —— 见 intersect_line 记档)→ 本地射线 → 本地包围盒
+// 精筛(仅缓存存在时,r186 同式;无缓存时球筛已足,不再现算盒 —— 与
+// core-A 旧实现相比为纯剔除时机差异,命中集不变)→ draw_range 尊重的
+// 三角遍历(r186 _computeIntersections 同式:start=max(0,drawRange.start),
+// end=min(总数,start+count),count 哨兵 DRAW_RANGE_INFINITY=全量,默认
+// 行为与旧实现遍历区间一致)
 fn raycast_triangles(
   rc : Raycaster,
   object : Object3D,
@@ -282,26 +299,34 @@ fn raycast_triangles(
 ) -> Unit {
   let positions = geometry.positions
   let indices = geometry.indices
-  // 本地包围盒快筛(Box3::set_from_array 对空数组得空盒,直接剔除)
-  let local_box = @math3d.Box3::set_from_array(positions)
-  if local_box.is_empty() {
+  // 世界空间包围球快筛(空几何:球心 NaN/半径 0 → 不相交剔除,等价旧
+  // 实现的空盒早退;NaN 顶点:r186 同式 NaN 半径不剔除,由三角求交兜底)
+  let sphere = match geometry.bounding_sphere {
+    Some(s) => s
+    None => geometry_fresh_bounding_sphere(positions)
+  }
+  let world_sphere = sphere.apply_matrix4(object.matrix_world)
+  if !rc.ray.intersects_sphere(world_sphere) {
     return
   }
   let inverse_matrix = object.matrix_world.invert()
   let local_ray = rc.ray.apply_matrix4(inverse_matrix)
-  if !local_ray.intersects_box(local_box) {
-    return
+  match geometry.bounding_box {
+    Some(box) => if !local_ray.intersects_box(box) { return }
+    None => ()
   }
-  // 三角遍历:索引几何按 index 三元组,非索引按顶点序三元组
+  // 三角遍历:索引几何按 index 三元组,非索引按顶点序三元组;
+  // draw_range 覆盖区间(索引化按索引计、非索引按顶点计)
   let indexed = indices.length() > 0
   let vertex_count = positions.length() / 3
-  let count = if indexed {
+  let total = if indexed {
     indices.length()
   } else {
     vertex_count
   }
-  let mut i = 0
-  while i + 2 < count {
+  let (range_start, range_end) = raycast_draw_range(geometry.draw_range, total)
+  let mut i = range_start
+  while i + 2 < range_end {
     // UInt 索引 → Int:位型重解释(顶点数远小于 2^31,位型即数值;
     // to_int 已标弃用,为不加新告警改用 reinterpret)
     let a = if indexed {
@@ -362,10 +387,10 @@ fn raycast_triangles(
 }
 
 // 线段求交:r186 Line.raycast 直译(逐段 distanceSqToSegment ≤
-// thresholdSq 即命中)。两处 r186 依赖 BufferGeometry core-B 补全的面
-// 按本仓实况适配(记档):drawRange 未迁 —— 全量遍历(其 start/count
-// 语义属下一批 BufferGeometry 补全);boundingSphere 预剔除改为现算
-// 包含球(盒心 + 最远顶点距,恒含全部顶点 —— 纯剔除优化,命中集不变)。
+// thresholdSq 即命中)。core-B 接线:球预剔除优先取缓存 bounding_sphere
+// (无则现算不落缓存,见 intersect_line 记档;算体与 core-A 临时实现同
+// —— 盒心+最远顶点距);遍历区间尊重 draw_range(r186 Line.raycast
+// 同式:start=max(0,drawRange.start)、end=min(总数,start+count))。
 // LineLoop 的闭合段(本仓未迁 LineLoop)不适用
 fn raycast_line(
   rc : Raycaster,
@@ -389,30 +414,13 @@ fn raycast_line(
   if vertex_count < 2 {
     return
   }
-  // 现算包含球(盒心 + 最远顶点距)按世界矩阵变换后外扩 threshold 预剔除
-  let local_box = @math3d.Box3::set_from_array(positions)
-  if local_box.is_empty() {
-    return
+  // 包围球(缓存/现算)按世界矩阵变换后外扩 threshold 预剔除
+  // (r186 Line.raycast:_sphere.radius += threshold 后 intersectsSphere)
+  let sphere = match geometry.bounding_sphere {
+    Some(s) => s
+    None => geometry_fresh_bounding_sphere(positions)
   }
-  let box_center = local_box.get_center()
-  let mut radius = 0.0
-  let mut k = 0
-  while k < vertex_count {
-    let v = @math3d.Vector3::new(
-      positions[k * 3],
-      positions[k * 3 + 1],
-      positions[k * 3 + 2],
-    )
-    let d = box_center.distance_to(v)
-    if d > radius {
-      radius = d
-    }
-    k += 1
-  }
-  let cull = @math3d.Sphere::new(
-    box_center,
-    radius,
-  ).apply_matrix4(object.matrix_world)
+  let cull = sphere.apply_matrix4(object.matrix_world)
   if !rc.ray.intersects_sphere(
     @math3d.Sphere::new(cull.center, cull.radius + threshold),
   ) {
@@ -431,12 +439,13 @@ fn raycast_line(
   // 步长:LineSegments 两两一档、Line 折线逐段(r186 step 同式)
   let step = if mesh.topology == 2 { 2 } else { 1 }
   let indexed = indices.length() > 0
-  let end = if indexed {
+  let total = if indexed {
     indices.length()
   } else {
     vertex_count
   }
-  let mut i = 0
+  let (range_start, end) = raycast_draw_range(geometry.draw_range, total)
+  let mut i = range_start
   while i + 1 < end {
     let a = if indexed {
       indices[i].reinterpret_as_int()
@@ -599,4 +608,26 @@ fn raycaster_sort_by_distance(hits : Array[Intersection]) -> Unit {
     }
     hits[j + 1] = key
   }
+}
+
+// draw_range 遍历区间(r186 同式):start = max(0, drawRange.start),
+// end = min(total, drawRange.start + drawRange.count)。count 取
+// DRAW_RANGE_INFINITY 哨兵时 end=total(默认全量,与未迁 drawRange 前
+// 行为一致);start+count 正向溢出守卫取 Int 上限(等价 JS Infinity 参与下
+// min 的行为)
+fn raycast_draw_range(dr : DrawRange, total : Int) -> (Int, Int) {
+  let start = if dr.start > 0 { dr.start } else { 0 }
+  let sum = if dr.count > 0 && dr.start > 2147483647 - dr.count {
+    2147483647
+  } else {
+    dr.start + dr.count
+  }
+  let end = if sum > total {
+    total
+  } else if sum < 0 {
+    0
+  } else {
+    sum
+  }
+  (start, end)
 }

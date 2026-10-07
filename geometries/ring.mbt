@@ -56,5 +56,5 @@ pub fn ring(
       indices.push(Int::reinterpret_as_uint(d))
     }
   }
-  { positions, normals, uvs, colors: [], indices }
+  @core.BufferGeometry::make(positions=positions, normals=normals, uvs=uvs, indices=indices)
 }

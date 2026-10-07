@@ -42,6 +42,6 @@ pub fn circle(
     indices.push(Int::reinterpret_as_uint(i + 1))
     indices.push(0)
   }
-  let geometry : @core.BufferGeometry = { positions, normals, uvs, colors: [], indices }
+  let geometry : @core.BufferGeometry = @core.BufferGeometry::make(positions=positions, normals=normals, uvs=uvs, indices=indices)
   geometry
 }

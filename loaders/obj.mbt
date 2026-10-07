@@ -121,18 +121,17 @@ pub fn parse_obj_detailed(text : String) -> ObjParseResult {
       skipped.val = skipped.val + 1
     }
   }
-  let geometry : @core.BufferGeometry = {
-    positions: out_positions,
-    normals: out_normals,
+  let geometry : @core.BufferGeometry = @core.BufferGeometry::make(
+    positions=out_positions,
+    normals=out_normals,
     // 对照 OBJLoader:只有面里实际引用过 vt 才输出 uv 属性
-    uvs: if has_uv_indices.val {
+    uvs=if has_uv_indices.val {
       out_uvs
     } else {
       []
     },
-    colors: [],
-    indices: out_indices,
-  }
+    indices=out_indices,
+  )
   { geometry, skipped_lines: skipped.val, }
 }
 

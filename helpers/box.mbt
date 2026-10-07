@@ -59,13 +59,10 @@ pub fn BoxHelper::new(
   object : @core.Object3D,
   color~ : @math3d.Color = @math3d.Color::from_hex("ffff00").unwrap(),
 ) -> BoxHelper {
-  let geometry : @core.BufferGeometry = {
-    positions: Array::make(8 * 3, 0.0),
-    normals: [],
-    uvs: [],
-    colors: [],
-    indices: box_helper_indices(),
-  }
+  let geometry : @core.BufferGeometry = @core.BufferGeometry::make(
+    positions=Array::make(8 * 3, 0.0),
+    indices=box_helper_indices(),
+  )
   let obj = @core.LineSegments::new(geometry, @core.Material::line_basic(color))
   obj.name = "BoxHelper"
   let helper : BoxHelper = { obj, object: Some(object) }
@@ -128,13 +125,10 @@ pub fn Box3Helper::new(
     1.0, 1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0, 1.0, 1.0,
     -1.0, -1.0, 1.0, -1.0, -1.0, -1.0, -1.0, 1.0, -1.0, -1.0,
   ]
-  let geometry : @core.BufferGeometry = {
-    positions,
-    normals: [],
-    uvs: [],
-    colors: [],
-    indices: box_helper_indices(),
-  }
+  let geometry : @core.BufferGeometry = @core.BufferGeometry::make(
+    positions=positions,
+    indices=box_helper_indices(),
+  )
   let obj = @core.LineSegments::new(geometry, @core.Material::line_basic(color))
   obj.name = "Box3Helper"
   let helper : Box3Helper = { obj, box }

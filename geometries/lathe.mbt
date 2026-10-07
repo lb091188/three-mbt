@@ -88,5 +88,5 @@ pub fn lathe(
       indices.push(Int::reinterpret_as_uint(b))
     }
   }
-  { positions, normals, uvs, colors: [], indices }
+  @core.BufferGeometry::make(positions=positions, normals=normals, uvs=uvs, indices=indices)
 }

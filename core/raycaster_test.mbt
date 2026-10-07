@@ -366,15 +366,12 @@ test "Raycaster 边界三角形不漏(共享边/顶点)+ 拓扑与 visible 语�
   debug_inspect(hits_corner.length(), content="2")
   // 索引几何同款(共享两顶点)
   let both_indexed = @core.Mesh::new(
-    {
-      positions: [
+    @core.BufferGeometry::make(
+      positions=[
         -1.0, -1.0, -5.0, 0.0, -1.0, -5.0, 0.0, 1.0, -5.0, 1.0, -1.0, -5.0,
       ],
-      normals: [],
-      uvs: [],
-      colors: [],
-      indices: [0, 1, 2, 3, 2, 1],
-    },
+      indices=[0, 1, 2, 3, 2, 1],
+    ),
     @core.Material::basic(@math3d.Color::white()),
   )
   both_indexed.update_matrix_world(true)
@@ -559,13 +556,10 @@ test "Raycaster intersect_line:折线条带/索引几何/缩放/父链(three.cjs
   debug_inspect(ray_close(hits2[0].point.y, -1.0), content="true")
   // 索引化线段对:索引 (0,2)(1,2) —— 几何 3 顶点
   let seg_idx = @core.LineSegments::new(
-    {
-      positions: [0.0, 0.5, -5.0, 2.0, -0.5, -5.0, 1.0, 0.0, -5.0],
-      normals: [],
-      uvs: [],
-      colors: [],
-      indices: [0, 2, 1, 2],
-    },
+    @core.BufferGeometry::make(
+      positions=[0.0, 0.5, -5.0, 2.0, -0.5, -5.0, 1.0, 0.0, -5.0],
+      indices=[0, 2, 1, 2],
+    ),
     @core.Material::line_basic(@math3d.Color::white()),
   )
   seg_idx.update_matrix_world(true)

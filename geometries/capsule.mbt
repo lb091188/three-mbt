@@ -116,5 +116,5 @@ pub fn capsule(
       }
     }
   }
-  { positions, normals, uvs, colors: [], indices }
+  @core.BufferGeometry::make(positions=positions, normals=normals, uvs=uvs, indices=indices)
 }

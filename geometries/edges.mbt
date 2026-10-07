@@ -116,7 +116,7 @@ pub fn edges(
       }
     },
   )
-  { positions, normals: [], uvs: [], colors: [], indices: [] }
+  @core.BufferGeometry::make(positions=positions)
 }
 
 ///| 边表表项:端点顶点索引(索引化/非索引化统一为顶点号)与所属面法线

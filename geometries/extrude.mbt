@@ -124,7 +124,7 @@ fn extrude_impl(
   // build geometry:r186 setAttribute('position'/'uv') + computeVertexNormals()
   //(ExtrudeGeometry 无索引,走非索引三角汤分支)
   let normals : Array[Double] = compute_vertex_normals(vertices_array)
-  { positions: vertices_array, normals, uvs: uv_array, colors: [], indices: [] }
+  @core.BufferGeometry::make(positions=vertices_array, normals=normals, uvs=uv_array)
 }
 
 ///| extrude 内部的逐 shape 构建(r186 addShape)

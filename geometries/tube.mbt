@@ -58,7 +58,7 @@ pub fn[T : @extras.Curve3] tube(
   // finally create faces
   generate_indices(tubular_segments, radial_segments, indices)
 
-  { positions, normals, uvs, colors: [], indices }
+  @core.BufferGeometry::make(positions=positions, normals=normals, uvs=uvs, indices=indices)
 }
 
 ///| tube 内部:生成第 i 段环(每 radial_segments+1 个顶点/法线)

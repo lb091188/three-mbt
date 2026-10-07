@@ -85,13 +85,11 @@ pub fn ParticleSystem::new(max : Int, material : Material) -> ParticleSystem {
   for _i in 0..<max {
     particles.push(Particle::dead())
   }
-  let geometry : BufferGeometry = {
-    positions,
-    normals: [],
-    uvs,
-    colors: [],
-    indices,
-  }
+  let geometry : BufferGeometry = BufferGeometry::make(
+    positions=positions,
+    uvs=uvs,
+    indices=indices,
+  )
   let obj = Object3D::new()
   // 粒子板不投/不收阴影(A5 阴影深度管线按三角面光栅化,透明板进去会
   // 烙出整片错误阴影;three.js Points.castShadow 默认 false 同语义)

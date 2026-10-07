@@ -41,7 +41,7 @@ pub fn wireframe(geometry : @core.BufferGeometry) -> @core.BufferGeometry {
       }
     }
   }
-  { positions, normals: [], uvs: [], colors: [], indices: [] }
+  @core.BufferGeometry::make(positions=positions)
 }
 
 ///| isUniqueEdge + 输出:双向键查重,首次出现则成对压入端点

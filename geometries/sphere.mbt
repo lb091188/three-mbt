@@ -77,6 +77,6 @@ pub fn sphere(
       }
     }
   }
-  let geometry : @core.BufferGeometry = { positions, normals, uvs, colors: [], indices }
+  let geometry : @core.BufferGeometry = @core.BufferGeometry::make(positions=positions, normals=normals, uvs=uvs, indices=indices)
   geometry
 }
