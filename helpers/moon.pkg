@@ -1,0 +1,10 @@
+// three.js helpers 迁移:纯场景图组合对象(Axes/Grid/PolarGrid/Arrow/Box/Box3/
+// Plane/Camera/四光源 helper),全部由既有 Line/LineSegments/Mesh + LineBasic/
+// Basic 材料拼装,零渲染器改动。
+import {
+  "NoahLiu/three-native/core",
+  "NoahLiu/three-native/geometries",
+  "NoahLiu/three-native/lights",
+  "NoahLiu/three-native/math3d",
+  "moonbitlang/core/math",
+}
