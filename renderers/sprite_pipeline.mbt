@@ -1,17 +1,23 @@
 // A8 公告板精灵/粒子 WGSL 管线:透明混合(alpha blend)、不写深度、
 // 双面不剔除。顶点着色器按 uniform 里的公告板轴组装世界坐标:
-//   world = center + axis_x * corner_x' + axis_y * corner_y' + axis_z * pos.z
-// 精灵路径(center=折入锚点的节点位置,axis_x/y=相机右/上×尺寸,axis_z=0)
-// 与粒子路径(positions 已是世界四角:center=0,axis=(1,0,0)/(0,1,0)/(0,0,1))
-// 共用同一条管线,仅 uniform 填法不同。
+//   world = center + axis_x * rot(corner + align).x + axis_y * rot(corner + align).y + axis_z * pos.z
+// 角点先加对齐偏移 align=params.zw(=0.5−anchor,r186 Sprite transformVertex
+// 的 aligned = corner − (center−0.5) 同式)再屏面内旋转 —— 旋转绕节点
+// 位置(=锚点)转,r186 次序"先锚点后旋转"同式(D 批锚点修正:旧版把
+// 锚点平移折进 center uniform、旋转绕四边形中心,anchor≠0.5 时方向镜像
+// 且旋转枢轴错位)。
+// 精灵路径(center=节点世界位置,align=0.5−material.center,axis_x/y=
+// 相机右/上×尺寸,axis_z=0)与粒子路径(positions 已是世界四角:center=0,
+// align=0、rotation=0,axis=(1,0,0)/(0,1,0)/(0,0,1))共用同一条管线,
+// 仅 uniform 填法不同。
 
 // uniform 布局(160B,偏移与 WGSL struct 逐字段对齐):
 //   0   view_proj : mat4x4
-//   64  center : vec4(xyz=世界中心,含锚点平移)
+//   64  center : vec4(xyz=节点世界位置[精灵]/0[粒子])
 //   80  axis_x : vec4(xyz=right*size_x)
 //   96  axis_y : vec4(xyz=up*size_y)
 //   112 axis_z : vec4(xyz=粒子路径 (0,0,1),精灵路径 (0,0,0))
-//   128 params : vec4(x=rotation 弧度(屏面内旋转),y=opacity)
+//   128 params : vec4(x=rotation 弧度,y=opacity,z/w=锚点对齐 dx/dy=0.5−anchor)
 //   144 color  : vec4(rgb=着色,a=opacity,已含材质不透明度)
 
 ///|
@@ -33,10 +39,12 @@ let sprite_wgsl : String = "struct U {\n" +
   "}\n" +
   "@vertex fn vs_main(@location(0) corner : vec3<f32>,\n" +
   "    @location(1) uv : vec2<f32>) -> VSOut {\n" +
+  "  let ax = corner.x + u.params.z;\n" +
+  "  let ay = corner.y + u.params.w;\n" +
   "  let c = cos(u.params.x);\n" +
   "  let s = sin(u.params.x);\n" +
-  "  let rx = corner.x * c - corner.y * s;\n" +
-  "  let ry = corner.x * s + corner.y * c;\n" +
+  "  let rx = ax * c - ay * s;\n" +
+  "  let ry = ax * s + ay * c;\n" +
   "  let world = u.center.xyz + u.axis_x.xyz * rx + u.axis_y.xyz * ry\n" +
   "    + u.axis_z.xyz * corner.z;\n" +
   "  var o : VSOut;\n" +
@@ -90,7 +98,7 @@ fn create_sprite_pipeline(
 ///| 公告板 uniform 编码:vp 矩阵 + center/axis_x/axis_y/axis_z 三个轴 +
 
 ///|
-/// params(rotation, opacity)+ color(rgb, a=opacity)
+/// params(rotation, opacity, 对齐 dx/dy=0.5−anchor)+ color(rgb, a=opacity)
 fn sprite_uniform_bytes(
   view_proj : @math3d.Matrix4,
   center : @math3d.Vector3,
@@ -98,6 +106,8 @@ fn sprite_uniform_bytes(
   axis_y : @math3d.Vector3,
   axis_z : @math3d.Vector3,
   rotation : Double,
+  align_x : Double,
+  align_y : Double,
   color : @math3d.Color,
   opacity : Double,
 ) -> Bytes {
@@ -124,8 +134,8 @@ fn sprite_uniform_bytes(
   write_f32(b, 124, 0.0)
   write_f32(b, 128, rotation)
   write_f32(b, 132, opacity)
-  write_f32(b, 136, 0.0)
-  write_f32(b, 140, 0.0)
+  write_f32(b, 136, align_x)
+  write_f32(b, 140, align_y)
   write_f32(b, 144, color.r)
   write_f32(b, 148, color.g)
   write_f32(b, 152, color.b)

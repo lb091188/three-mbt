@@ -50,17 +50,26 @@ pub fn billboard_axes_of(
   billboard_axes(camera.obj.matrix_world)
 }
 
-///| 精灵四角的屏面内对齐偏移(three.js alignedPosition 同式:
+///| 精灵四角的锚点对齐偏移(r186 Sprite transformVertex 同式:
 
-///| offset = corner + center - 0.5,corner ∈ ±0.5)。返回 4 个 (ox,oy)
+///| aligned = corner − (center − 0.5) = uv − center,corner ∈ ±0.5、
+
+///| uv = corner + 0.5)。返回 4 个 (ox,oy)
 
 ///|
 /// 与 sprite_quad 顶点序一致(左下/右下/右上/左上)。
+///| 【锚点方向修正记档(D 批)】旧实现取 corner + (center − 0.5),与 r186
+///| 的 corner − (center − 0.5) 符号相反,anchor≠0.5 时四边形整体镜像
+///| (旧自述"(0,0)=左下角对齐"与其数学矛盾 —— 正确语义:uv=anchor 的
+///| 角点钉在节点位置,anchor=(0,0) 时整幅四边形在节点右上方
+///| [P, P+size],经 three.cjs 实跑复现锁后修正);对齐偏移先于屏面旋转
+///| 进入合成(旋转绕节点位置=锚点,而非四边形中心,r186 transformVertex
+///| 次序同式,渲染管线与 raycaster 同步此口径)
 pub fn sprite_aligned_offsets(
   anchor : @math3d.Vector2,
 ) -> Array[(Double, Double)] {
-  let dx = anchor.x - 0.5
-  let dy = anchor.y - 0.5
+  let dx = 0.5 - anchor.x
+  let dy = 0.5 - anchor.y
   [
     (-0.5 + dx, -0.5 + dy),
     (0.5 + dx, -0.5 + dy),
@@ -74,7 +83,10 @@ pub fn sprite_aligned_offsets(
 ///| right/up=公告板轴,anchor=SpriteMaterial.center)。返回顺序与
 
 ///|
-/// sprite_quad 顶点序一致;着色器侧的 GPU 组装与本函数同式。
+/// sprite_quad 顶点序一致;着色器侧的 GPU 组装与本函数同式
+/// (本函数未含屏面旋转;带旋转的组装=对齐偏移先于旋转、绕锚点转,
+/// 见 raycaster 的 sprite 路径与 sprite 管线 WGSL,r186 transformVertex
+/// 次序)。
 pub fn sprite_world_quad(
   center : @math3d.Vector3,
   size_x : Double,
@@ -123,10 +135,18 @@ pub fn sprite_write_quad(
   }
 }
 
-///| 锚点平移量:把 anchor≠0.5 的偏移折进均匀中心(渲染层填 uniform 用,
+///| 锚点平移量:四边形几何中心相对节点位置的偏移 = −(anchor−0.5)·size
+
+///| (r186 (0.5−center)·scale 同式:uv=anchor 的角钉在节点位置,四边形
+
+///| 中心反向移动)。【修正记档(D 批)】旧实现取 +(anchor−0.5)·size 方向
+
+///| 相反(与 sprite_aligned_offsets 同因);渲染层自 D 批起改走
+
+///| params.z/w 对齐偏移通道(先对齐后旋转、绕锚点转),不再经本函数折进
 
 ///|
-/// 与 sprite_aligned_offsets 的 dx/dy 同源)。
+/// center uniform —— 保留为四角几何/测试消费的数据助手(dx/dy 同源)。
 pub fn sprite_anchor_shift(
   anchor : @math3d.Vector2,
   size_x : Double,
@@ -135,6 +155,6 @@ pub fn sprite_anchor_shift(
   up : @math3d.Vector3,
 ) -> @math3d.Vector3 {
   right
-  .multiply_scalar((anchor.x - 0.5) * size_x)
-  .add(up.multiply_scalar((anchor.y - 0.5) * size_y))
+  .multiply_scalar((0.5 - anchor.x) * size_x)
+  .add(up.multiply_scalar((0.5 - anchor.y) * size_y))
 }

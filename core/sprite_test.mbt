@@ -88,7 +88,10 @@ test "sprite_world_quad:锚点 0.5 四角 = center ± 半尺寸" {
 }
 
 ///|
-test "sprite_world_quad:锚点 (0,0.5) → 四边形整体左移一个宽" {
+test "sprite_world_quad:锚点 (0,0.5) → 四边形整体右移一个宽(D 批口径)" {
+  // 修正后口径(three.cjs 实况):uv=anchor 的角点钉在节点位置,
+  // anchor=(0,0.5) → 左下角在原点,x ∈ [0, 2](旧断言 x ∈ [-2,0] 随
+  // 镜像缺陷一并修正)
   let corners = @core.sprite_world_quad(
     @math3d.Vector3::zero(),
     2.0,
@@ -97,9 +100,67 @@ test "sprite_world_quad:锚点 (0,0.5) → 四边形整体左移一个宽" {
     @math3d.Vector3::unit_y(),
     @math3d.Vector2::new(0.0, 0.5),
   )
-  // dx = -0.5 → x ∈ [-2, 0]
-  debug_inspect((corners[0].x + 2.0).abs() < 0.000001, content="true")
-  debug_inspect((corners[1].x - 0.0).abs() < 0.000001, content="true")
+  // dx = 0.5-0 = +0.5 → x ∈ [0, 2];dy = 0 → y ∈ [-1, 1]
+  debug_inspect((corners[0].x - 0.0).abs() < 0.000001, content="true")
+  debug_inspect((corners[1].x - 2.0).abs() < 0.000001, content="true")
+  debug_inspect((corners[0].y + 1.0).abs() < 0.000001, content="true")
+  debug_inspect((corners[3].y - 1.0).abs() < 0.000001, content="true")
+}
+
+///|
+test "sprite 锚点三态+对角四角:three.cjs 实况对拍(D 批修正锁)" {
+  // three.cjs 0.186.0 实跑(相机 (0,0,10) 看 -Z,精灵 (0,0,0) scale(2,2),
+  // 逐点射线命中表反推四角):world(uv) = P + (uv − anchor)·size —— uv=anchor
+  // 的角点钉在节点位置 P。旧实现 +(anchor−0.5) 方向镜像,本测试按实况锁
+  let mk = fn(ax : Double, ay : Double) -> Array[@math3d.Vector3] {
+    @core.sprite_world_quad(
+      @math3d.Vector3::zero(),
+      2.0,
+      2.0,
+      @math3d.Vector3::unit_x(),
+      @math3d.Vector3::unit_y(),
+      @math3d.Vector2::new(ax, ay),
+    )
+  }
+  // anchor (0.5,0.5):居中,四角 ±1
+  let c = mk(0.5, 0.5)
+  debug_inspect(
+    (c[0].x + 1.0).abs() < 0.000001 && (c[2].x - 1.0).abs() < 0.000001,
+    content="true",
+  )
+  // anchor (0,0):左下角钉在 P,四边形 x/y ∈ [0,2](three.cjs 实况:
+  // 射线@(0,0) 命中 uv(0,0)、@(1,1) 命中 uv(0.5,0.5)=四边形中心)
+  let c00 = mk(0.0, 0.0)
+  debug_inspect(
+    (c00[0].x - 0.0).abs() < 0.000001 && (c00[0].y - 0.0).abs() < 0.000001,
+    content="true",
+  )
+  debug_inspect(
+    (c00[2].x - 2.0).abs() < 0.000001 && (c00[2].y - 2.0).abs() < 0.000001,
+    content="true",
+  )
+  // anchor (1,1):右上角钉在 P,x/y ∈ [-2,0](three.cjs 实况:
+  // 射线@(0,0) 命中 uv(1,1)、@(-1,-1) 命中 uv(0.5,0.5))
+  let c11 = mk(1.0, 1.0)
+  debug_inspect(
+    (c11[0].x + 2.0).abs() < 0.000001 && (c11[0].y + 2.0).abs() < 0.000001,
+    content="true",
+  )
+  debug_inspect(
+    (c11[2].x - 0.0).abs() < 0.000001 && (c11[2].y - 0.0).abs() < 0.000001,
+    content="true",
+  )
+  // anchor (0.25,0.75):x ∈ [-0.5,1.5]、y ∈ [-1.5,0.5](three.cjs 实况:
+  // 射线@(0,0) 命中 uv(0.25,0.75)、@(-0.5,0.5) 命中 uv(0,1))
+  let cq = mk(0.25, 0.75)
+  debug_inspect(
+    (cq[0].x + 0.5).abs() < 0.000001 && (cq[2].x - 1.5).abs() < 0.000001,
+    content="true",
+  )
+  debug_inspect(
+    (cq[0].y + 1.5).abs() < 0.000001 && (cq[2].y - 0.5).abs() < 0.000001,
+    content="true",
+  )
 }
 
 ///|
@@ -128,7 +189,9 @@ test "sprite_write_quad 与 sprite_world_quad 逐顶点一致" {
 }
 
 ///|
-test "sprite_anchor_shift:0.5 锚点零平移,(0,0.5) 左移半宽" {
+test "sprite_anchor_shift:0.5 锚点零平移,(0,0.5) 右移半宽(D 批口径)" {
+  // 修正后语义:四边形几何中心偏移 = −(anchor−0.5)·size(r186
+  // (0.5−center)·scale);anchor=(0,0.5) → 中心右移半宽(左下角钉 P)
   let zero = @core.sprite_anchor_shift(
     @math3d.Vector2::new(0.5, 0.5),
     2.0,
@@ -144,7 +207,7 @@ test "sprite_anchor_shift:0.5 锚点零平移,(0,0.5) 左移半宽" {
     @math3d.Vector3::unit_x(),
     @math3d.Vector3::unit_y(),
   )
-  debug_inspect((shifted.x + 1.0).abs() < 0.000001, content="true")
+  debug_inspect((shifted.x - 1.0).abs() < 0.000001, content="true")
   debug_inspect((shifted.y - 0.0).abs() < 0.000001, content="true")
 }
 

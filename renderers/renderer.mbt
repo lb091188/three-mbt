@@ -521,40 +521,37 @@ fn WebGPURenderer::draw_node(
       )
     }
     let ub = if m.material.is_sprite() {
-      // 精灵:节点世界位置/尺寸(世界矩阵列长)+ 相机右/上轴,
-      // 锚点偏移折进 center(axis_z 恒零,几何 pos.z=0 不参与)
+      // 精灵:节点世界位置/尺寸(世界矩阵列长)+ 相机右/上轴;
+      // 锚点走 params.z/w 对齐通道(=0.5−anchor,先对齐后旋转绕锚点,
+      // r186 transformVertex 次序,D 批修正),center 即节点世界位置
+      // (axis_z 恒零,几何 pos.z=0 不参与)
       let e = node.matrix_world.e
       let world_pos = @math3d.Vector3::new(e[12], e[13], e[14])
       let size_x = @math3d.Vector3::new(e[0], e[1], e[2]).length()
       let size_y = @math3d.Vector3::new(e[4], e[5], e[6]).length()
       let (right, up) = @core.billboard_axes(camera.obj.matrix_world)
-      let center = world_pos.add(
-        @core.sprite_anchor_shift(
-          m.material.center,
-          size_x,
-          size_y,
-          right,
-          up,
-        ),
-      )
       sprite_uniform_bytes(
         vp,
-        center,
+        world_pos,
         right.multiply_scalar(size_x),
         up.multiply_scalar(size_y),
         @math3d.Vector3::zero(),
         m.material.rotation,
+        0.5 - m.material.center.x,
+        0.5 - m.material.center.y,
         m.material.color,
         m.material.opacity,
       )
     } else {
-      // 粒子:positions 已是世界四角,center 零、轴取恒等基
+      // 粒子:positions 已是世界四角,center 零、轴取恒等基、对齐零
       sprite_uniform_bytes(
         vp,
         @math3d.Vector3::zero(),
         @math3d.Vector3::unit_x(),
         @math3d.Vector3::unit_y(),
         @math3d.Vector3::unit_z(),
+        0.0,
+        0.0,
         0.0,
         m.material.color,
         m.material.opacity,

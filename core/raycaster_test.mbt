@@ -703,3 +703,138 @@ test "Raycaster intersect_billboard:Sprite 相机朝向四角(three.cjs 对拍)"
   rc2.camera = Some(cam.obj)
   debug_inspect(rc2.intersect_billboard(sprite, true).length(), content="1")
 }
+
+///|
+/// Sprite 锚点射线探测助手:相机 (0,0,10) 看 -Z,精灵 (0,0,0) scale(2,2),
+/// 自 (x,y,10) 沿 -Z 射线求交;命中返回 "hit 交点x,交点y",未命中 "miss"
+fn sprite_anchor_probe(
+  anchor : @math3d.Vector2,
+  rotation : Double,
+  x : Double,
+  y : Double,
+) -> String {
+  let cam = @core.PerspectiveCamera::new(50.0, 1.0, 0.1, 100.0)
+  cam.look_at(@math3d.Vector3::new(0.0, 0.0, 10.0), @math3d.Vector3::zero())
+  let mat = @core.Material::sprite(@math3d.Color::white())
+  mat.center = anchor
+  mat.rotation = rotation
+  let sprite = @core.Mesh::new(@core.BufferGeometry::sprite_quad(), mat)
+  sprite.scale = @math3d.Vector3::new(2.0, 2.0, 1.0)
+  sprite.update_matrix_world(true)
+  let rc = @core.Raycaster::new(
+    @math3d.Vector3::new(x, y, 10.0),
+    dir2(0.0, 0.0, -1.0),
+    0.0,
+    1.0 / 0.0,
+  )
+  rc.camera = Some(cam.obj)
+  let hits = rc.intersect_billboard(sprite, false)
+  if hits.length() == 0 {
+    "miss"
+  } else {
+    "hit \{hits[0].point.x},\{hits[0].point.y}"
+  }
+}
+
+///|
+test "Raycaster Sprite 锚点三态命中:three.cjs 实况对拍(D 批修正锁)" {
+  // three.cjs 0.186.0 实跑(同构造逐点射线):anchor(0,0) 四边形占
+  // [0,2]×[0,2](uv(0,0) 角钉在原点);anchor(1,1) 占 [-2,0]×[-2,0];
+  // anchor(0.25,0.75) 占 x∈[-0.5,1.5]、y∈[-1.5,0.5]。
+  // 旧实现方向镜像(anchor(0,0) 占 [-2,0]²),按实况锁
+  let probe = sprite_anchor_probe
+  // anchor (0,0)
+  debug_inspect(
+    probe(@math3d.Vector2::new(0.0, 0.0), 0.0, 0.0, 0.0),
+    content="\"hit 0,0\"",
+  )
+  debug_inspect(
+    probe(@math3d.Vector2::new(0.0, 0.0), 0.0, 1.0, 1.0),
+    content="\"hit 1,1\"",
+  )
+  debug_inspect(
+    probe(@math3d.Vector2::new(0.0, 0.0), 0.0, -1.0, -1.0),
+    content="\"miss\"",
+  )
+  debug_inspect(
+    probe(@math3d.Vector2::new(0.0, 0.0), 0.0, 0.5, 0.5),
+    content="\"hit 0.5,0.5\"",
+  )
+  debug_inspect(
+    probe(@math3d.Vector2::new(0.0, 0.0), 0.0, -1.0, 1.0),
+    content="\"miss\"",
+  )
+  debug_inspect(
+    probe(@math3d.Vector2::new(0.0, 0.0), 0.0, 1.0, -1.0),
+    content="\"miss\"",
+  )
+  // anchor (1,1):镜像侧
+  debug_inspect(
+    probe(@math3d.Vector2::new(1.0, 1.0), 0.0, 0.0, 0.0),
+    content="\"hit 0,0\"",
+  )
+  debug_inspect(
+    probe(@math3d.Vector2::new(1.0, 1.0), 0.0, 1.0, 1.0),
+    content="\"miss\"",
+  )
+  debug_inspect(
+    probe(@math3d.Vector2::new(1.0, 1.0), 0.0, -1.0, -1.0),
+    content="\"hit -1,-1\"",
+  )
+  debug_inspect(
+    probe(@math3d.Vector2::new(1.0, 1.0), 0.0, 0.5, 0.5),
+    content="\"miss\"",
+  )
+  // anchor (0.25,0.75)
+  debug_inspect(
+    probe(@math3d.Vector2::new(0.25, 0.75), 0.0, 0.0, 0.0),
+    content="\"hit 0,0\"",
+  )
+  debug_inspect(
+    probe(@math3d.Vector2::new(0.25, 0.75), 0.0, 1.0, -1.0),
+    content="\"hit 1,-1\"",
+  )
+  debug_inspect(
+    probe(@math3d.Vector2::new(0.25, 0.75), 0.0, -0.5, 0.5),
+    content="\"hit -0.5,0.5\"",
+  )
+  debug_inspect(
+    probe(@math3d.Vector2::new(0.25, 0.75), 0.0, 0.5, 0.5),
+    content="\"hit 0.5,0.5\"",
+  )
+  debug_inspect(
+    probe(@math3d.Vector2::new(0.25, 0.75), 0.0, 1.0, 1.0),
+    content="\"miss\"",
+  )
+  debug_inspect(
+    probe(@math3d.Vector2::new(0.25, 0.75), 0.0, -1.0, 1.0),
+    content="\"miss\"",
+  )
+}
+
+///|
+test "Raycaster Sprite 锚点+旋转绕锚点:three.cjs 实况对拍(D 批)" {
+  // three.cjs 实跑:anchor(0,0)、rotation=π/2 → 四边形 [0,2]² 绕锚点
+  // (原点)逆时针转 90° → x∈[-2,0]、y∈[0,2]:射线@(0,0) 命中(锚点)、
+  // @(-1,1) 命中(旋转后中心)、@(1,1) 不命中(旋转前中心)。
+  // 旧实现旋转绕四边形中心(中心转后仍在 (1,1)),@(-1,1) 不命中 —— 按
+  // 实况锁"先锚点后旋转、绕锚点转"的 r186 transformVertex 次序
+  let probe = sprite_anchor_probe
+  debug_inspect(
+    probe(@math3d.Vector2::new(0.0, 0.0), 1.5707963267948966, 0.0, 0.0),
+    content="\"hit 0,0\"",
+  )
+  debug_inspect(
+    probe(@math3d.Vector2::new(0.0, 0.0), 1.5707963267948966, -1.0, 1.0),
+    content="\"hit -1,1\"",
+  )
+  debug_inspect(
+    probe(@math3d.Vector2::new(0.0, 0.0), 1.5707963267948966, 1.0, 1.0),
+    content="\"miss\"",
+  )
+  // 居中锚点旋转不变式:anchor(0.5,0.5) 旋转任意角四边形中心恒在原点
+  debug_inspect(
+    probe(@math3d.Vector2::new(0.5, 0.5), 0.7, 0.0, 0.0),
+    content="\"hit 0,0\"",
+  )
+}

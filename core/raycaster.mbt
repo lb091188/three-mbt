@@ -516,14 +516,14 @@ fn raycast_billboard(
   }
 }
 
-// Sprite 四角逐点求交(渲染器 WGSL 同式:锚点平移折进 center、
-// material.rotation 旋转原始角点;背面不剔除 —— 公告板双面,
-// 渲染器 cull 模式同口径)。
-// 【与 three.js Sprite.raycast 的偏差记档】three.js transformVertex
-// 为"先锚点后旋转"(旋转作用于锚点偏移后的角点);渲染器 WGSL 为
-// "先旋转后锚点"(锚点平移不进旋转)。anchor=(0.5,0.5) 时两口径恒等,
-// 仅 anchor≠0.5 且 rotation≠0 时有界差 —— 拾取以渲染器实际绘制
-// 的四边形为准(所见即所拾),故取渲染器口径
+// Sprite 四角逐点求交(r186 Sprite.raycast 的 transformVertex 直译:
+// 对齐偏移 aligned = corner − (anchor − 0.5) 先加进角点、再屏面内旋转
+// 旋转角、最后加节点世界位置 —— 旋转绕节点位置(=锚点)转;渲染器 WGSL
+// 自 D 批起同一口径[params.z/w 对齐通道+先对齐后旋转],所见即所拾。
+// 背面不剔除 —— 公告板双面,渲染器 cull 模式同口径)。
+// 【D 批修正记档】旧实现把锚点折进均匀中心 +(anchor−0.5)·size(方向与
+// r186 相反,anchor≠0.5 时四边形镜像)且旋转绕四边形中心(旧记档的
+// "先旋转后锚点"有界差),经 three.cjs 实跑复现锁后两处一并归到 r186 口径
 fn raycast_sprite(
   rc : Raycaster,
   object : Object3D,
@@ -545,26 +545,25 @@ fn raycast_sprite(
   let world_pos = @math3d.Vector3::new(e[12], e[13], e[14])
   let size_x = @math3d.Vector3::new(e[0], e[1], e[2]).length()
   let size_y = @math3d.Vector3::new(e[4], e[5], e[6]).length()
-  // 中心 = 世界位置 + 锚点平移(渲染器 sprite_anchor_shift 同式)
-  let center = world_pos.add(sprite_anchor_shift(
-    mesh.material.center,
-    size_x,
-    size_y,
-    right,
-    up,
-  ))
-  // 屏面内旋转(WGSL params.x 同式:旋转作用于原始角点)
+  // 锚点对齐偏移(0.5−anchor,r186 aligned = corner − (center−0.5))
+  let anchor = mesh.material.center
+  let align_x = 0.5 - anchor.x
+  let align_y = 0.5 - anchor.y
+  // 屏面内旋转(WGSL params.x 同式:作用于对齐后的角点)
   let rotation = mesh.material.rotation
   let cos_r = @math.cos(rotation)
   let sin_r = @math.sin(rotation)
-  // 四角(左下/右下/右上/左上,与 sprite_quad 顶点序一致)
+  // 四角(左下/右下/右上/左上,与 sprite_quad 顶点序一致):
+  // world = world_pos + right·(R(aligned).x·size_x) + up·(R(aligned).y·size_y)
   let corners : Array[@math3d.Vector3] = []
   for off in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
     let (ox, oy) = off
-    let rx = ox * cos_r - oy * sin_r
-    let ry = ox * sin_r + oy * cos_r
+    let ax = ox + align_x
+    let ay = oy + align_y
+    let rx = ax * cos_r - ay * sin_r
+    let ry = ax * sin_r + ay * cos_r
     corners.push(
-      center
+      world_pos
       .add(right.multiply_scalar(rx * size_x))
       .add(up.multiply_scalar(ry * size_y)),
     )
