@@ -1,3 +1,6 @@
 import {
   "NoahLiu/three-native/math3d",
+  "moonbitlang/core/env",
+  "moonbitlang/core/hashmap",
+  "moonbitlang/core/math",
 }

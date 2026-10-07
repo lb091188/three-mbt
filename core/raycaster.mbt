@@ -1,6 +1,6 @@
 // three.js Raycaster 迁移(A12):射线拾取。子集口径:
 // Ray/near/far + setFromCamera(透视/正交)+ intersectObject(s) 的
-// Mesh(三角面拓扑)路径;不做 Layers/InstancedMesh/骨骼/Line/Points。
+// Mesh(三角面拓扑)路径;不做 InstancedMesh/骨骼/LOD。
 // 求交链路照 r186 Mesh.raycast:世界包围盒预剔除 → 射线变换到对象本地
 // 空间 → 本地包围盒再剔除 → 索引/非索引三角遍历(watertight
 // intersectTriangle)→ 世界距离按 near/far 过滤 → 距离升序稳定排序。
@@ -11,7 +11,15 @@
 //   背面剔除提为 Raycaster.backface_culling 开关(本库 Material 无
 //   side 字段,默认 true 对应 three.js FrontSide 默认);
 //   visible 不参与过滤(three.js 同口径,隐藏物仍可命中,Layers 才是
-//   官方过滤手段,本库未迁 Layers 故完全不过滤)。
+//   官方过滤手段)。
+// 本批增量(Layers/线/公告板,均为附加式):
+//   layers 字段 + intersect_object(s) 的 layers 门(r186 Raycaster
+//   intersect 同语义:门不过只跳本对象,子树仍递归 —— propagate 恒真,
+//   LOD 的 false 短路本仓无对应物);
+//   intersect_line:Line/LineSegments 逐段求交(r186 Line.raycast 直译,
+//   threshold 世界单位);
+//   intersect_billboard:Particle 世界空间四角 / Sprite 相机朝向四角
+//   的三角求交(公告板拓扑,r186 Points/Sprite raycast 的对应物)。
 
 ///| 单次命中(three.js Intersection 子集:distance/point/face.normal/object)
 pub(all) struct Intersection {
@@ -36,6 +44,18 @@ pub(all) struct Raycaster {
   mut far : Double
   /// 背面剔除(true 只命中正面朝向射线的三角面,three.js FrontSide 默认语义)
   mut backface_culling : Bool
+  /// 层过滤集(intersect_object(s)/intersect_line/intersect_billboard
+  /// 按 raycaster.layers.test(obj.layers) 门控,three.js 同语义)。
+  /// 【默认值偏差记档】three.js 构造为 new Layers()(只含层 0);本仓
+  /// 默认全开(enable_all) —— 迁入前本库拾取完全不过滤,默认全开保持
+  /// 该行为零变化(默认层节点的 test 两口径都过),需要过滤时显式
+  /// layers.set(n) 收窄
+  layers : Layers
+  /// 相机节点(three.js raycaster.camera 的轻量替身:公告板求交只需
+  /// 相机世界矩阵的右/上轴,存 Object3D 节点而非绑定具体相机结构;
+  /// set_from_camera / set_from_orthographic_camera 自动写入,也可
+  /// 手动赋值)
+  mut camera : Object3D?
 }
 
 ///| 构造(three.js Raycaster(origin, direction, near=0, far=Infinity))
@@ -45,11 +65,15 @@ pub fn Raycaster::new(
   near : Double,
   far : Double,
 ) -> Raycaster {
+  let layers = Layers::new()
+  layers.enable_all()
   {
     ray: @math3d.Ray::new(origin, direction),
     near,
     far,
     backface_culling: true,
+    layers,
+    camera: None,
   }
 }
 
@@ -74,6 +98,8 @@ pub fn Raycaster::set_from_camera(
     origin,
     world_point.sub(origin).normalize(),
   )
+  // three.js setFromCamera 同式:记录相机(公告板求交取右/上轴用)
+  self.camera = Some(camera.obj)
 }
 
 ///| 由 NDC 坐标设定射线(正交相机):origin 取 NDC (x,y) 在相机平面
@@ -94,6 +120,8 @@ pub fn Raycaster::set_from_orthographic_camera(
     @math3d.Vector3::new(0.0, 0.0, -1.0),
   )
   self.ray = @math3d.Ray::new(origin, direction)
+  // 记录相机节点(three.js setFromCamera 对正交相机同样记录)
+  self.camera = Some(camera.obj)
 }
 
 ///| 与单对象求交(recursive=true 含全部子孙节点),结果按 distance 升序。
@@ -124,14 +152,17 @@ pub fn Raycaster::intersect_objects(
   hits
 }
 
-// 深度先序遍历(r186 Raycaster.intersect 同构;无 Layers,节点全走)
+// 深度先序遍历(r186 Raycaster.intersect 同构;layers 门不过只跳本
+// 对象的求交,子树仍递归 —— r186 propagate 恒真,无 LOD 的 false 短路)
 fn raycaster_walk(
   rc : Raycaster,
   object : Object3D,
   recursive : Bool,
   hits : Array[Intersection],
 ) -> Unit {
-  raycast_mesh(rc, object, hits)
+  if raycaster_layers_pass(rc, object) {
+    raycast_mesh(rc, object, hits)
+  }
   if recursive {
     for child in object.children {
       raycaster_walk(rc, child, true, hits)
@@ -139,9 +170,93 @@ fn raycaster_walk(
   }
 }
 
+// layers 门(three.js intersect:object.layers.test(raycaster.layers))
+fn raycaster_layers_pass(rc : Raycaster, object : Object3D) -> Bool {
+  object.layers.test_layers(rc.layers)
+}
+
+///| 线段求交(three.js Raycaster + Line.raycast:Line 折线 topology=1
+///| 顶点依次相连、LineSegments topology=2 两两一档,逐段射线-线段
+///| 最近距离 ≤ threshold 即命中;threshold 为世界单位,与 three.js
+///| raycaster.params.Line.threshold 同口径)。
+///| r186 Line.raycast 直译,两处依赖 BufferGeometry core-B 补全的面
+///| 按本仓实况适配(记档):drawRange 未迁(全量遍历,drawRange 语义属
+///| 下一批);boundingSphere 预剔除改为现算包含球(盒心+最远顶点距,
+///| 恒含全部顶点 —— 纯剔除优化,不改变命中集)。
+///| 结果按 distance 升序;同距保持遍历序(共享线段端点双段命中双报)
+pub fn Raycaster::intersect_line(
+  self : Raycaster,
+  object : Object3D,
+  recursive : Bool,
+  threshold : Double,
+) -> Array[Intersection] {
+  let hits : Array[Intersection] = []
+  raycaster_walk_line(self, object, recursive, threshold, hits)
+  raycaster_sort_by_distance(hits)
+  hits
+}
+
+// 线段路径遍历(layers 门同 Mesh 路径)
+fn raycaster_walk_line(
+  rc : Raycaster,
+  object : Object3D,
+  recursive : Bool,
+  threshold : Double,
+  hits : Array[Intersection],
+) -> Unit {
+  if raycaster_layers_pass(rc, object) {
+    raycast_line(rc, object, threshold, hits)
+  }
+  if recursive {
+    for child in object.children {
+      raycaster_walk_line(rc, child, true, threshold, hits)
+    }
+  }
+}
+
+///| 公告板求交(Points/Sprite 的公告板拓扑提法):
+///|   Particle(材质 kind=4):几何 positions 即世界空间四角(渲染器
+///|   同口径,节点变换恒等),按索引两三角逐面求交(watertight,命中
+///|   四角对角线时两三角同距双报,与 Mesh 共享边口径一致)—— 与
+///|   r186 Points.raycast 的点阈值语义对应不上(本仓粒子几何是四角
+///|   而非点中心,逐点阈值会漏判),故按公告板三角路径,记档;
+///|   Sprite(材质 kind=3):四角由相机右/上轴展开(渲染器 WGSL 同式:
+///|   锚点平移折进 center、material.rotation 旋转原始角点),首三角
+///|   命中即报一条(three.js Sprite.raycast 同式,单精灵单命中),需
+///|   raycaster.camera 已写入(set_from_camera 自动写,或手动赋值) ——
+///|   three.js Sprite.raycast 同样要求 raycaster.camera 非空,为空时
+///|   跳过(three.js 报 error 后 continue,此处静默)。
+///| 结果按 distance 升序;背面不剔除(公告板双面,渲染器同口径)
+pub fn Raycaster::intersect_billboard(
+  self : Raycaster,
+  object : Object3D,
+  recursive : Bool,
+) -> Array[Intersection] {
+  let hits : Array[Intersection] = []
+  raycaster_walk_billboard(self, object, recursive, hits)
+  raycaster_sort_by_distance(hits)
+  hits
+}
+
+fn raycaster_walk_billboard(
+  rc : Raycaster,
+  object : Object3D,
+  recursive : Bool,
+  hits : Array[Intersection],
+) -> Unit {
+  if raycaster_layers_pass(rc, object) {
+    raycast_billboard(rc, object, hits)
+  }
+  if recursive {
+    for child in object.children {
+      raycaster_walk_billboard(rc, child, true, hits)
+    }
+  }
+}
+
 // Mesh 求交:Box3 两级预剔除(世界盒快筛 + 本地盒精筛)后逐三角求交。
-// 只处理三角面拓扑(topology=0);Line(1/2)与公告板材质(Sprite/Particle,
-// 本地几何非渲染几何)跳过 —— three.js 中它们走各自的 raycast,本库未迁。
+// 只处理三角面拓扑(topology=0);Line(1/2)走 intersect_line、公告板材质
+// (Sprite/Particle)走 intersect_billboard,均不经本路径。
 fn raycast_mesh(
   rc : Raycaster,
   object : Object3D,
@@ -154,7 +269,17 @@ fn raycast_mesh(
   if mesh.topology != 0 || mesh.material.is_billboard() {
     return
   }
-  let geometry = mesh.geometry
+  raycast_triangles(rc, object, mesh.geometry, hits)
+}
+
+// 三角遍历(索引/非索引):Mesh 路径与粒子公告板(几何 positions 即世界
+// 四角,节点变换恒等,matrix_world 乘恒等)共用同一套 watertight 求值
+fn raycast_triangles(
+  rc : Raycaster,
+  object : Object3D,
+  geometry : BufferGeometry,
+  hits : Array[Intersection],
+) -> Unit {
   let positions = geometry.positions
   let indices = geometry.indices
   // 本地包围盒快筛(Box3::set_from_array 对空数组得空盒,直接剔除)
@@ -233,6 +358,231 @@ fn raycast_mesh(
       }
     }
     i += 3
+  }
+}
+
+// 线段求交:r186 Line.raycast 直译(逐段 distanceSqToSegment ≤
+// thresholdSq 即命中)。两处 r186 依赖 BufferGeometry core-B 补全的面
+// 按本仓实况适配(记档):drawRange 未迁 —— 全量遍历(其 start/count
+// 语义属下一批 BufferGeometry 补全);boundingSphere 预剔除改为现算
+// 包含球(盒心 + 最远顶点距,恒含全部顶点 —— 纯剔除优化,命中集不变)。
+// LineLoop 的闭合段(本仓未迁 LineLoop)不适用
+fn raycast_line(
+  rc : Raycaster,
+  object : Object3D,
+  threshold : Double,
+  hits : Array[Intersection],
+) -> Unit {
+  let mesh = match object.mesh {
+    Some(m) => m
+    None => return
+  }
+  // 只处理线拓扑:1=折线条带(逐段)/ 2=独立线段对(两两一档);
+  // 三角网格与公告板不经此路径
+  if mesh.topology != 1 && mesh.topology != 2 {
+    return
+  }
+  let geometry = mesh.geometry
+  let positions = geometry.positions
+  let indices = geometry.indices
+  let vertex_count = positions.length() / 3
+  if vertex_count < 2 {
+    return
+  }
+  // 现算包含球(盒心 + 最远顶点距)按世界矩阵变换后外扩 threshold 预剔除
+  let local_box = @math3d.Box3::set_from_array(positions)
+  if local_box.is_empty() {
+    return
+  }
+  let box_center = local_box.get_center()
+  let mut radius = 0.0
+  let mut k = 0
+  while k < vertex_count {
+    let v = @math3d.Vector3::new(
+      positions[k * 3],
+      positions[k * 3 + 1],
+      positions[k * 3 + 2],
+    )
+    let d = box_center.distance_to(v)
+    if d > radius {
+      radius = d
+    }
+    k += 1
+  }
+  let cull = @math3d.Sphere::new(
+    box_center,
+    radius,
+  ).apply_matrix4(object.matrix_world)
+  if !rc.ray.intersects_sphere(
+    @math3d.Sphere::new(cull.center, cull.radius + threshold),
+  ) {
+    return
+  }
+  // 射线变换到对象本地空间(r186 同式)
+  let inverse_matrix = object.matrix_world.invert()
+  let local_ray = rc.ray.apply_matrix4(inverse_matrix)
+  // r186:localThreshold = threshold / ((scale.x+scale.y+scale.z)/3)
+  // (非均匀缩放下阈值随均摊缩放换算;scale 全零得 Infinity ——
+  // distSq > Infinity 恒 false,与 JS 除法语义一致)
+  let scale = object.scale
+  let avg_scale = (scale.x + scale.y + scale.z) / 3.0
+  let local_threshold = threshold / avg_scale
+  let local_threshold_sq = local_threshold * local_threshold
+  // 步长:LineSegments 两两一档、Line 折线逐段(r186 step 同式)
+  let step = if mesh.topology == 2 { 2 } else { 1 }
+  let indexed = indices.length() > 0
+  let end = if indexed {
+    indices.length()
+  } else {
+    vertex_count
+  }
+  let mut i = 0
+  while i + 1 < end {
+    let a = if indexed {
+      indices[i].reinterpret_as_int()
+    } else {
+      i
+    }
+    let b = if indexed {
+      indices[i + 1].reinterpret_as_int()
+    } else {
+      i + 1
+    }
+    if a >= 0 && b >= 0 && a < vertex_count && b < vertex_count {
+      let va = @math3d.Vector3::new(
+        positions[a * 3],
+        positions[a * 3 + 1],
+        positions[a * 3 + 2],
+      )
+      let vb = @math3d.Vector3::new(
+        positions[b * 3],
+        positions[b * 3 + 1],
+        positions[b * 3 + 2],
+      )
+      // (distSq, 射线上最近点, 线段上最近点)—— 本地空间求值
+      let (dist_sq, point_on_ray, point_on_segment) = local_ray.distance_sq_to_segment_with_points(va, vb)
+      if dist_sq <= local_threshold_sq {
+        // r186:命中点世界距离按射线上最近点算(线段点报 point)
+        let world_point_on_ray = object.matrix_world.apply_point(point_on_ray)
+        let distance = rc.ray.origin.distance_to(world_point_on_ray)
+        if distance >= rc.near && distance <= rc.far {
+          hits.push({
+            distance,
+            point: object.matrix_world.apply_point(point_on_segment),
+            // 线段命中无面(three.js face=null),法线置零向量
+            face_normal: @math3d.Vector3::zero(),
+            object,
+          })
+        }
+      }
+    }
+    i += step
+  }
+}
+
+// 公告板求交:Particle 世界空间四角三角路径 / Sprite 相机朝向四角
+// 三角路径(渲染器绘制口径)
+fn raycast_billboard(
+  rc : Raycaster,
+  object : Object3D,
+  hits : Array[Intersection],
+) -> Unit {
+  let mesh = match object.mesh {
+    Some(m) => m
+    None => return
+  }
+  if !mesh.material.is_billboard() {
+    return
+  }
+  if mesh.material.is_particle() {
+    // 粒子:几何 positions 即世界空间四角(渲染器同口径,节点变换恒等),
+    // 直接走三角遍历(matrix_world 乘恒等)
+    raycast_triangles(rc, object, mesh.geometry, hits)
+  } else {
+    raycast_sprite(rc, object, mesh, hits)
+  }
+}
+
+// Sprite 四角逐点求交(渲染器 WGSL 同式:锚点平移折进 center、
+// material.rotation 旋转原始角点;背面不剔除 —— 公告板双面,
+// 渲染器 cull 模式同口径)。
+// 【与 three.js Sprite.raycast 的偏差记档】three.js transformVertex
+// 为"先锚点后旋转"(旋转作用于锚点偏移后的角点);渲染器 WGSL 为
+// "先旋转后锚点"(锚点平移不进旋转)。anchor=(0.5,0.5) 时两口径恒等,
+// 仅 anchor≠0.5 且 rotation≠0 时有界差 —— 拾取以渲染器实际绘制
+// 的四边形为准(所见即所拾),故取渲染器口径
+fn raycast_sprite(
+  rc : Raycaster,
+  object : Object3D,
+  mesh : Mesh,
+  hits : Array[Intersection],
+) -> Unit {
+  // three.js 同要求:raycaster.camera 未置则不可求交(error 后 return)
+  let cam = match rc.camera {
+    Some(c) => c
+    None => return
+  }
+  // 相机右/上轴(渲染器 billboard_axes 同式;世界矩阵先刷新)
+  cam.update_world_matrix(true, false)
+  let (right, up) = billboard_axes(cam.matrix_world)
+  // 节点世界位置/尺寸(渲染器 uniform 填充同式:世界矩阵平移列 +
+  // 右/上列长)
+  object.update_world_matrix(true, false)
+  let e = object.matrix_world.e
+  let world_pos = @math3d.Vector3::new(e[12], e[13], e[14])
+  let size_x = @math3d.Vector3::new(e[0], e[1], e[2]).length()
+  let size_y = @math3d.Vector3::new(e[4], e[5], e[6]).length()
+  // 中心 = 世界位置 + 锚点平移(渲染器 sprite_anchor_shift 同式)
+  let center = world_pos.add(sprite_anchor_shift(
+    mesh.material.center,
+    size_x,
+    size_y,
+    right,
+    up,
+  ))
+  // 屏面内旋转(WGSL params.x 同式:旋转作用于原始角点)
+  let rotation = mesh.material.rotation
+  let cos_r = @math.cos(rotation)
+  let sin_r = @math.sin(rotation)
+  // 四角(左下/右下/右上/左上,与 sprite_quad 顶点序一致)
+  let corners : Array[@math3d.Vector3] = []
+  for off in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
+    let (ox, oy) = off
+    let rx = ox * cos_r - oy * sin_r
+    let ry = ox * sin_r + oy * cos_r
+    corners.push(
+      center
+      .add(right.multiply_scalar(rx * size_x))
+      .add(up.multiply_scalar(ry * size_y)),
+    )
+  }
+  // 两三角(0,1,2)优先、(0,2,3)兜底;背面不剔除(three.js
+  // intersectTriangle 传 false 同式)。首三角命中即报一条并返回 ——
+  // three.js Sprite.raycast 同式:单精灵单命中,不双报(区别于 Mesh
+  // 共享边水tight 双报 —— 公告板是单一平面对象,一对角线命中不重复)
+  let hit = match rc.ray.intersect_triangle(
+    corners[0],
+    corners[1],
+    corners[2],
+    false,
+  ) {
+    Some(point) => Some(point)
+    None => rc.ray.intersect_triangle(corners[0], corners[2], corners[3], false)
+  }
+  match hit {
+    Some(point) => {
+      let distance = rc.ray.origin.distance_to(point)
+      if distance >= rc.near && distance <= rc.far {
+        hits.push({
+          distance,
+          point,
+          // 公告板平面法线 = right × up(朝相机一侧)
+          face_normal: right.cross(up).normalize(),
+          object,
+        })
+      }
+    }
+    None => ()
   }
 }
 

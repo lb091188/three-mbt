@@ -397,3 +397,315 @@ test "Raycaster 边界三角形不漏(共享边/顶点)+ 拓扑与 visible 语�
   debug_inspect(rc.intersect_object(hidden, true).length(), content="2")
 }
 
+
+///| 线段方向(行内复用;与文件头 dir 同式)
+fn dir2(x : Double, y : Double, z : Double) -> @math3d.Vector3 {
+  @math3d.Vector3::new(x, y, z).normalize()
+}
+
+///| 浮点近似(分量逐一容差)
+fn ray_close(a : Double, b : Double) -> Bool {
+  (a - b).abs() < 1.0e-9
+}
+
+///|
+test "Raycaster layers 过滤:门语义与默认全开(three.cjs 对拍)" {
+  let rc = @core.Raycaster::new(
+    @math3d.Vector3::zero(),
+    dir2(0.0, 0.0, -1.0),
+    0.0,
+    1.0 / 0.0,
+  )
+  // 默认全开:既有行为零变化(迁 Layers 前完全不过滤)
+  let box = @core.Mesh::new(
+    @core.BufferGeometry::box(2.0, 2.0, 2.0),
+    @core.Material::basic(@math3d.Color::white()),
+  )
+  box.position = @math3d.Vector3::new(0.0, 0.0, -5.0)
+  box.update_matrix_world(true)
+  debug_inspect(rc.intersect_object(box, true).length(), content="2")
+  // mesh 层 1(mask 2)vs raycaster 层 2(mask 4):0 命中
+  box.layers.set(1)
+  rc.layers.set(2)
+  debug_inspect(rc.intersect_object(box, true).length(), content="0")
+  // raycaster 放开层 1:命中恢复(three.cjs mesh layers=1 vs rc layers 1
+  // 实跑 count=2)
+  rc.layers.set(1)
+  debug_inspect(rc.intersect_object(box, true).length(), content="2")
+  // raycaster 多层(层 0|1):同样命中(掩码相交语义)
+  rc.layers.enable(0)
+  debug_inspect(rc.intersect_object(box, true).length(), content="2")
+  // 父层 2、子层 1,raycaster 层 1:layers 门只跳本对象,子树仍递归
+  // (three.cjs parent layer2 + child layer1, rc layer1 count=2)
+  let parent = @core.Object3D::new()
+  parent.layers.set(2)
+  let child = @core.Mesh::new(
+    @core.BufferGeometry::box(2.0, 2.0, 2.0),
+    @core.Material::basic(@math3d.Color::white()),
+  )
+  child.layers.set(1)
+  child.position = @math3d.Vector3::new(0.0, 0.0, -5.0)
+  parent.add(child)
+  parent.update_matrix_world(true)
+  let rc2 = @core.Raycaster::new(
+    @math3d.Vector3::zero(),
+    dir2(0.0, 0.0, -1.0),
+    0.0,
+    1.0 / 0.0,
+  )
+  rc2.layers.set(1)
+  debug_inspect(rc2.intersect_object(parent, true).length(), content="2")
+  // 反向:raycaster 层 2 只匹配父(父无 mesh),子被门跳过 → 0 命中
+  // (three.cjs same, rc layer2 count=0)
+  rc2.layers.disable_all()
+  rc2.layers.enable(2)
+  debug_inspect(rc2.intersect_object(parent, true).length(), content="0")
+}
+
+///|
+test "Raycaster intersect_line:LineSegments 阈值逐段求交(three.cjs 对拍)" {
+  let rc = @core.Raycaster::new(
+    @math3d.Vector3::zero(),
+    dir2(0.0, 0.0, -1.0),
+    0.0,
+    1.0 / 0.0,
+  )
+  // 两段独立线段:段1 y=-0.5(z=-5 平面)、段2 沿 -Z 轴
+  let seg = @core.LineSegments::from_positions(
+    [
+      -1.0, -0.5, -5.0, 1.0, -0.5, -5.0,
+      0.0, 0.0, -5.0, 0.0, 0.0, -7.0,
+    ],
+    @core.Material::line_basic(@math3d.Color::white()),
+  )
+  seg.update_matrix_world(true)
+  // threshold=0.5:段1 距离 0.5 ≤ 0.5(≤ 语义)命中、段2 距离 0 命中
+  let hits = rc.intersect_line(seg, false, 0.5)
+  debug_inspect(hits.length(), content="2")
+  // three.cjs 实跑:首命中 dist=5、point=(0,-0.5,-5);次 dist=7
+  debug_inspect(ray_close(hits[0].distance, 5.0), content="true")
+  debug_inspect(ray_close(hits[0].point.y, -0.5), content="true")
+  debug_inspect(ray_close(hits[0].point.z, -5.0), content="true")
+  debug_inspect(ray_close(hits[1].distance, 7.0), content="true")
+  // 线段命中无面法线(three.js face=null):零向量
+  debug_inspect(hits[0].face_normal.equals(@math3d.Vector3::zero()), content="true")
+  // threshold=0.25:段1 距离 0.5 > 0.25 不中,段2 仍命中
+  let hits2 = rc.intersect_line(seg, false, 0.25)
+  debug_inspect(hits2.length(), content="1")
+  debug_inspect(ray_close(hits2[0].distance, 7.0), content="true")
+  // threshold=0:段2 零距离 ≤ 0 仍命中(three.cjs thr=0 count=1)
+  let hits0 = rc.intersect_line(seg, false, 0.0)
+  debug_inspect(hits0.length(), content="1")
+  // near/far 窗口 [6,7]:只留 dist=7(≤ 边界含)
+  rc.near = 6.0
+  rc.far = 7.0
+  let hitsw = rc.intersect_line(seg, false, 0.5)
+  debug_inspect(hitsw.length(), content="1")
+  debug_inspect(ray_close(hitsw[0].distance, 7.0), content="true")
+  rc.near = 0.0
+  rc.far = 1.0 / 0.0
+  // layers 门:线段对象挪到层 1,raycaster 层 2 → 0
+  seg.layers.set(1)
+  rc.layers.set(2)
+  debug_inspect(rc.intersect_line(seg, false, 0.5).length(), content="0")
+  rc.layers.set(1)
+  debug_inspect(rc.intersect_line(seg, false, 0.5).length(), content="2")
+}
+
+///|
+test "Raycaster intersect_line:折线条带/索引几何/缩放/父链(three.cjs 对拍)" {
+  let rc = @core.Raycaster::new(
+    @math3d.Vector3::zero(),
+    dir2(0.0, 0.0, -1.0),
+    0.0,
+    1.0 / 0.0,
+  )
+  // 折线三段点(-2,0.25,-4)→(0,0.25,-6)→(2,0.25,-8):两段
+  let strip = @core.Line::from_positions(
+    [-2.0, 0.25, -4.0, 0.0, 0.25, -6.0, 2.0, 0.25, -8.0],
+    @core.Material::line_basic(@math3d.Color::white()),
+  )
+  strip.update_matrix_world(true)
+  // threshold=0.5:两段最近点都在共享顶点 (0,0.25,-6) 附近(距离 0.25)
+  // → 两段都命中(three.cjs strip thr=0.5 count=2)
+  let hits = rc.intersect_line(strip, false, 0.5)
+  debug_inspect(hits.length(), content="2")
+  debug_inspect(ray_close(hits[0].distance, 6.0), content="true")
+  debug_inspect(ray_close(hits[1].distance, 6.0), content="true")
+  debug_inspect(ray_close(hits[0].point.y, 0.25), content="true")
+  // threshold=0.2:距离 0.25 > 0.2 全不中(three.cjs count=0)
+  debug_inspect(rc.intersect_line(strip, false, 0.2).length(), content="0")
+  // 非线拓扑不经此路径:Mesh 与粒子返回 0
+  let mesh = @core.Mesh::new(
+    @core.BufferGeometry::box(2.0, 2.0, 2.0),
+    @core.Material::basic(@math3d.Color::white()),
+  )
+  mesh.position = @math3d.Vector3::new(0.0, 0.0, -5.0)
+  mesh.update_matrix_world(true)
+  debug_inspect(rc.intersect_line(mesh, false, 1.0).length(), content="0")
+  // 缩放节点:段本地 y=-0.5、scale 2 → 世界 (0,-1,-10);
+  // threshold=0.5 → local 0.25 < 0.5 本地距离 → 0;
+  // threshold=1 → local 0.5 ≥ 0.5 → 命中(three.cjs scaled thr=1 count=1)
+  let seg2 = @core.LineSegments::from_positions(
+    [-1.0, -0.5, -5.0, 1.0, -0.5, -5.0],
+    @core.Material::line_basic(@math3d.Color::white()),
+  )
+  seg2.scale = @math3d.Vector3::new(2.0, 2.0, 2.0)
+  seg2.update_matrix_world(true)
+  debug_inspect(rc.intersect_line(seg2, false, 0.5).length(), content="0")
+  let hits2 = rc.intersect_line(seg2, false, 1.0)
+  debug_inspect(hits2.length(), content="1")
+  debug_inspect(ray_close(hits2[0].distance, 10.0), content="true")
+  debug_inspect(ray_close(hits2[0].point.y, -1.0), content="true")
+  // 索引化线段对:索引 (0,2)(1,2) —— 几何 3 顶点
+  let seg_idx = @core.LineSegments::new(
+    {
+      positions: [0.0, 0.5, -5.0, 2.0, -0.5, -5.0, 1.0, 0.0, -5.0],
+      normals: [],
+      uvs: [],
+      colors: [],
+      indices: [0, 2, 1, 2],
+    },
+    @core.Material::line_basic(@math3d.Color::white()),
+  )
+  seg_idx.update_matrix_world(true)
+  // 阈值 0.5:段 (0,2) 最近距离 √0.2≈0.447 ≤ 0.5 命中(命中点
+  // (0.2,0.4,-5));段 (1,2) 最近距离 1 > 0.5 不中 —— 与 three.cjs
+  // 同输入实跑一致(count=1)
+  let hits_idx = rc.intersect_line(seg_idx, false, 0.5)
+  debug_inspect(hits_idx.length(), content="1")
+  debug_inspect(ray_close(hits_idx[0].distance, 5.0), content="true")
+  debug_inspect(ray_close(hits_idx[0].point.x, 0.2), content="true")
+  debug_inspect(ray_close(hits_idx[0].point.y, 0.4), content="true")
+  // 阈值 1.0:两段都命中(second hit point=(1,0,-5),three.cjs 一致)
+  let hits_idx2 = rc.intersect_line(seg_idx, false, 1.0)
+  debug_inspect(hits_idx2.length(), content="2")
+  debug_inspect(ray_close(hits_idx2[1].point.x, 1.0), content="true")
+  // 父链递归:组平移 (1,0,0),子线段 z=-6;射线从 (1,0,0) 沿 -Z 命中
+  let grp = @core.Object3D::new()
+  grp.position = @math3d.Vector3::new(1.0, 0.0, 0.0)
+  let seg3 = @core.LineSegments::from_positions(
+    [-1.0, 0.0, -6.0, 1.0, 0.0, -6.0],
+    @core.Material::line_basic(@math3d.Color::white()),
+  )
+  grp.add(seg3)
+  grp.update_matrix_world(true)
+  let rc_x = @core.Raycaster::new(
+    @math3d.Vector3::new(1.0, 0.0, 0.0),
+    dir2(0.0, 0.0, -1.0),
+    0.0,
+    1.0 / 0.0,
+  )
+  let hits_grp = rc_x.intersect_line(grp, true, 0.25)
+  debug_inspect(hits_grp.length(), content="1")
+  debug_inspect(ray_close(hits_grp[0].distance, 6.0), content="true")
+  debug_inspect(ray_close(hits_grp[0].point.x, 1.0), content="true")
+  debug_inspect(ray_close(hits_grp[0].point.z, -6.0), content="true")
+  // recursive=false:组自身无 mesh,不进子树
+  debug_inspect(rc_x.intersect_line(grp, false, 0.25).length(), content="0")
+}
+
+///|
+test "Raycaster intersect_billboard:粒子世界空间四角三角求交" {
+  let rc = @core.Raycaster::new(
+    @math3d.Vector3::zero(),
+    dir2(0.0, 0.0, -1.0),
+    0.0,
+    1.0 / 0.0,
+  )
+  // 粒子系统:一活粒子(0,0,-5) 尺寸 1 + 一死粒子(折叠退化)
+  let ps = @core.ParticleSystem::new(2, @core.Material::particle(@math3d.Color::white()))
+  ignore(ps.spawn(0.0, 0.0, -5.0, 0.0, 0.0, 0.0, 10.0, 1.0))
+  ps.rebuild_geometry(@math3d.Vector3::unit_x(), @math3d.Vector3::unit_y())
+  ps.obj.update_matrix_world(true)
+  let hits = rc.intersect_billboard(ps.obj, true)
+  debug_inspect(hits.length(), content="2")
+  // 两三角同距(共享对角线过命中点):dist=5、point=(0,0,-5)
+  debug_inspect(ray_close(hits[0].distance, 5.0), content="true")
+  debug_inspect(ray_close(hits[1].distance, 5.0), content="true")
+  debug_inspect(ray_close(hits[0].point.z, -5.0), content="true")
+  // 命中三角面法线 +Z(朝相机一侧)
+  debug_inspect(
+    hits[0].face_normal.equals(@math3d.Vector3::unit_z()) ||
+      hits[1].face_normal.equals(@math3d.Vector3::unit_z()),
+    content="true",
+  )
+  // 死粒子折叠为退化四角:零面积不命中(总数仍 2)
+  // 偏离射线:世界 (0,0,-5) 粒子、射线从 (1,0,0) 出发(象限外)→ 0
+  let rc_miss = @core.Raycaster::new(
+    @math3d.Vector3::new(3.0, 0.0, 0.0),
+    dir2(0.0, 0.0, -1.0),
+    0.0,
+    1.0 / 0.0,
+  )
+  debug_inspect(rc_miss.intersect_billboard(ps.obj, true).length(), content="0")
+  // layers 门同样作用于公告板路径
+  ps.obj.layers.set(1)
+  rc.layers.set(2)
+  debug_inspect(rc.intersect_billboard(ps.obj, true).length(), content="0")
+  rc.layers.set(1)
+  debug_inspect(rc.intersect_billboard(ps.obj, true).length(), content="2")
+  // Mesh 不经公告板路径
+  rc.layers.enable_all()
+  let mesh = @core.Mesh::new(
+    @core.BufferGeometry::box(2.0, 2.0, 2.0),
+    @core.Material::basic(@math3d.Color::white()),
+  )
+  mesh.position = @math3d.Vector3::new(0.0, 0.0, -5.0)
+  mesh.update_matrix_world(true)
+  debug_inspect(rc.intersect_billboard(mesh, true).length(), content="0")
+}
+
+///|
+test "Raycaster intersect_billboard:Sprite 相机朝向四角(three.cjs 对拍)" {
+  // 相机 (0,0,5) 看原点;精灵 (0,0,0) 2×2
+  let cam = @core.PerspectiveCamera::new(60.0, 1.0, 0.1, 100.0)
+  cam.look_at(@math3d.Vector3::new(0.0, 0.0, 5.0), @math3d.Vector3::zero())
+  let sprite_mat = @core.Material::sprite(@math3d.Color::white())
+  let sprite = @core.Mesh::new(
+    @core.BufferGeometry::sprite_quad(),
+    sprite_mat,
+  )
+  sprite.position = @math3d.Vector3::zero()
+  sprite.scale = @math3d.Vector3::new(2.0, 2.0, 1.0)
+  sprite.update_matrix_world(true)
+  let rc = @core.Raycaster::new(
+    @math3d.Vector3::zero(),
+    dir2(0.0, 0.0, -1.0),
+    0.0,
+    1.0 / 0.0,
+  )
+  // 未置 camera:跳过(three.js 同要求,error 后 return)
+  debug_inspect(rc.intersect_billboard(sprite, true).length(), content="0")
+  // NDC (0,0):命中中心 (0,0,0),dist=5(three.cjs 实跑同值)
+  rc.set_from_camera(@math3d.Vector2::zero(), cam)
+  debug_inspect(rc.camera is Some(_), content="true")
+  let hits = rc.intersect_billboard(sprite, true)
+  debug_inspect(hits.length(), content="1")
+  debug_inspect(ray_close(hits[0].distance, 5.0), content="true")
+  debug_inspect(ray_close(hits[0].point.x, 0.0), content="true")
+  debug_inspect(ray_close(hits[0].point.z, 0.0), content="true")
+  // NDC (0.3,0):z=0 平面交点 x=0.3·5·tan30°=0.8660254037844386
+  // (在四角 ±1 内)→ 命中(three.cjs 实跑 point.x=0.8660254037844388,
+  // dist=5.0744457825461096,浮点末位容差 1e-9)
+  rc.set_from_camera(@math3d.Vector2::new(0.3, 0.0), cam)
+  let hits2 = rc.intersect_billboard(sprite, true)
+  debug_inspect(hits2.length(), content="1")
+  debug_inspect(
+    ray_close(hits2[0].point.x, 0.8660254037844386) &&
+      ray_close(hits2[0].distance, 5.0744457825461096),
+    content="true",
+  )
+  // NDC (0.4,0):x=1.1547 出四角 → 0 命中(three.cjs 实跑 count=0)
+  rc.set_from_camera(@math3d.Vector2::new(0.4, 0.0), cam)
+  debug_inspect(rc.intersect_billboard(sprite, true).length(), content="0")
+  // 手动写入相机节点(billboard_axes 只需相机世界矩阵)
+  let rc2 = @core.Raycaster::new(
+    @math3d.Vector3::zero(),
+    dir2(0.0, 0.0, -1.0),
+    0.0,
+    1.0 / 0.0,
+  )
+  rc2.camera = Some(cam.obj)
+  debug_inspect(rc2.intersect_billboard(sprite, true).length(), content="1")
+}
