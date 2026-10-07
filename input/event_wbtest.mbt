@@ -67,12 +67,11 @@ test "InputSystem: open_x11 真连接(根窗口),poll 空队列,close 幂等;无
     return
   }
   let root = sf_x11_default_root_window(probe)
-  println("DBG probe=\{probe} root=\{root}")
   assert_true(root != 0UL)
   sf_x11_close_display(probe)
   let sys = InputSystem::open_x11([root]) catch {
     e => {
-      println("DBG open err: \{e}")
+      println("open err: \{e}")
       assert_true(false)
       return
     }
