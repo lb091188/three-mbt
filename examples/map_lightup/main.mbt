@@ -81,7 +81,7 @@ fn assets_root() -> String {
   match @env.get_env_var("STEEL_ASSETS_ROOT") {
     Some(v) if v != "" => v
     _ => {
-      eprintln(
+      println(
         "[map_lightup] STEEL_ASSETS_ROOT 未设, 回退默认资产根 /home/lkyh/ownCode/steel-front(跨机请设该变量指向 steel-front 主仓)",
       )
       "/home/lkyh/ownCode/steel-front"

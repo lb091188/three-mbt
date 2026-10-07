@@ -181,9 +181,9 @@ fn raycaster_layers_pass(rc : Raycaster, object : Object3D) -> Bool {
 }
 
 ///| 线段求交(three.js Raycaster + Line.raycast:Line 折线 topology=1
-///| 顶点依次相连、LineSegments topology=2 两两一档,逐段射线-线段
-///| 最近距离 ≤ threshold 即命中;threshold 为世界单位,与 three.js
-///| raycaster.params.Line.threshold 同口径)。
+///| 顶点依次相连、LineSegments topology=2 两两一档、LineLoop topology=3
+///| 闭合环,逐段射线-线段最近距离 ≤ threshold 即命中;threshold 为世界
+///| 单位,与 three.js raycaster.params.Line.threshold 同口径)。
 ///| r186 Line.raycast 直译。core-A 记档的两处实况适配已随 core-B 数据层
 ///| 落地改回正式实现(记档):drawRange 全量遍历 → 尊重 geometry.draw_range
 ///| (r186 Line.raycast drawRange 段同式);现算包含球预剔除 → 优先取缓存
@@ -193,6 +193,9 @@ fn raycaster_layers_pass(rc : Raycaster, object : Object3D) -> Bool {
 ///| 每帧直写),raycast 落缓存必致下一帧陈旧剔除 —— 故 raycast 侧现算
 ///| 不落缓存,显式 compute_bounding_sphere() 才落缓存(直改数组后需
 ///| 手动重算,three.js 同口径)。
+///| 【LineLoop 记档】r186 对 LineLoop 在主环段后追加闭合段 end-1→start;
+///| 本仓 LineLoop 构造时已把闭合段物化为尾部重复首顶点(line.mbt 记档),
+///| strip 步进自然遍历到闭合段 —— 命中集/次序与 r186 逐段一致
 ///| 结果按 distance 升序;同距保持遍历序(共享线段端点双段命中双报)
 pub fn Raycaster::intersect_line(
   self : Raycaster,
@@ -391,7 +394,8 @@ fn raycast_triangles(
 // (无则现算不落缓存,见 intersect_line 记档;算体与 core-A 临时实现同
 // —— 盒心+最远顶点距);遍历区间尊重 draw_range(r186 Line.raycast
 // 同式:start=max(0,drawRange.start)、end=min(总数,start+count))。
-// LineLoop 的闭合段(本仓未迁 LineLoop)不适用
+// LineLoop(topology=3)构造时闭合段已物化为尾部重复首顶点,strip 步进
+// 自然含末段→首段(见 intersect_line 记档)
 fn raycast_line(
   rc : Raycaster,
   object : Object3D,
@@ -402,9 +406,9 @@ fn raycast_line(
     Some(m) => m
     None => return
   }
-  // 只处理线拓扑:1=折线条带(逐段)/ 2=独立线段对(两两一档);
-  // 三角网格与公告板不经此路径
-  if mesh.topology != 1 && mesh.topology != 2 {
+  // 只处理线拓扑:1=折线条带(逐段)/ 2=独立线段对(两两一档)/
+  // 3=闭合环(尾部重复首顶点,与 1 同步进);三角网格与公告板不经此路径
+  if mesh.topology != 1 && mesh.topology != 2 && mesh.topology != 3 {
     return
   }
   let geometry = mesh.geometry

@@ -46,6 +46,10 @@ pub(all) struct BufferGeometry {
   colors : Array[Double]
   /// 顶点索引(空 = 非索引化绘制)
   indices : Array[UInt]
+  /// 线逐顶点累积距离(three.js 'lineDistance' 属性,r186 Line/
+  /// LineSegments.computeLineDistances 写入;固定通道风格第六槽:每顶点
+  /// 1 分量、长度=顶点数或空;LineDashedMaterial 的着色消费留阶段 2 记档)
+  line_distances : Array[Double]
   // —— core 批 B 附加数据面(见文件头)——
   /// 多材质分组(three.js groups;数据面,渲染器暂不消费)
   groups : Array[GeometryGroup]
@@ -75,6 +79,7 @@ pub fn BufferGeometry::make(
   uvs~ : Array[Double] = [],
   colors~ : Array[Double] = [],
   indices~ : Array[UInt] = [],
+  line_distances~ : Array[Double] = [],
 ) -> BufferGeometry {
   {
     positions,
@@ -82,6 +87,7 @@ pub fn BufferGeometry::make(
     uvs,
     colors,
     indices,
+    line_distances,
     groups: [],
     draw_range: DrawRange::full(),
     morph_attributes: {},
@@ -244,6 +250,7 @@ pub fn BufferGeometry::plane(w : Double, h : Double) -> BufferGeometry {
     uvs: [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0],
     colors: [],
     indices: [0, 1, 2, 0, 2, 3],
+    line_distances: [],
     groups: [],
     draw_range: DrawRange::full(),
     morph_attributes: {},
@@ -683,6 +690,11 @@ pub fn BufferGeometry::to_non_indexed(self : BufferGeometry) -> BufferGeometry {
     normals=geometry_expand_indexed(self.normals, self.indices, 3),
     uvs=geometry_expand_indexed(self.uvs, self.indices, 2),
     colors=geometry_expand_indexed(self.colors, self.indices, 3),
+    line_distances=geometry_expand_indexed(
+      self.line_distances,
+      self.indices,
+      1,
+    ),
   )
   for kv in self.morph_attributes {
     let expanded : Array[BufferAttribute] = []
@@ -932,6 +944,10 @@ pub fn BufferGeometry::copy(
   self.indices.clear()
   for v in source.indices {
     self.indices.push(v)
+  }
+  self.line_distances.clear()
+  for v in source.line_distances {
+    self.line_distances.push(v)
   }
   self.groups.clear()
   for group in source.groups {

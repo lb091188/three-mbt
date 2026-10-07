@@ -511,3 +511,51 @@ test "set_uv_transform 与 make 族手工复合等值(T·Tc·S·R(-θ)·T-vc 逐
   }
   debug_inspect(all_ok, content="true")
 }
+
+///|
+test "Matrix4 make_perspective_frustum:非对称视锥与 three.cjs(WebGPU)逐位一致" {
+  // three.cjs 实跑 makePerspective(0.5,1.5,1.2,-0.8,0.1,100,WebGPU):
+  // x=2n/(r-l)=0.2、y=2n/(t-b)=0.1、a=(r+l)/(r-l)=2、b=(t+b)/(t-b)=0.2,
+  // z 行 WebGPU 分支
+  let m = @math3d.Matrix4::make_perspective_frustum(
+    0.5,
+    1.5,
+    1.2,
+    -0.8,
+    0.1,
+    100.0,
+  )
+  debug_inspect((m.e[0] - 0.2).abs() < 0.000000000001, content="true")
+  debug_inspect((m.e[5] - 0.1).abs() < 0.000000000001, content="true")
+  debug_inspect((m.e[8] - 2.0).abs() < 0.000000000001, content="true")
+  debug_inspect((m.e[9] - 0.2).abs() < 0.000000000001, content="true")
+  debug_inspect(
+    (m.e[10] - (-1.001001001)).abs() < 0.000000001,
+    content="true",
+  )
+  debug_inspect(m.e[11] == -1.0, content="true")
+  debug_inspect(
+    (m.e[14] - (-0.1001001001)).abs() < 0.000000001,
+    content="true",
+  )
+  // 对称特例 = 既有 fov/aspect 版(zoom=1 无偏移)
+  let fov = 50.0 * 3.141592653589793 / 180.0
+  let by_fov = @math3d.Matrix4::make_perspective(fov, 1.5, 0.1, 100.0)
+  let t = 0.1 * @math.tan(fov / 2.0)
+  let h = 2.0 * t
+  let by_frustum = @math3d.Matrix4::make_perspective_frustum(
+    -1.5 * h / 2.0,
+    1.5 * h / 2.0,
+    t,
+    -t,
+    0.1,
+    100.0,
+  )
+  let mut same = true
+  for i in 0..<16 {
+    if (by_fov.e[i] - by_frustum.e[i]).abs() > 0.000000000001 {
+      same = false
+    }
+  }
+  debug_inspect(same, content="true")
+}

@@ -342,7 +342,9 @@ fn obj_tokens(line : StringView) -> Array[StringView] {
     let code = ch.to_int()
     if code == 32 || code == 9 || code == 13 {
       if start.val >= 0 {
-        out.push(line.exact_view(start=start.val, end=i))
+        // StringView::exact_view 随 core 更名 view(start_offset/end_offset),
+        // 语义同为精确界切片(越界 abort),机械适配记档
+        out.push(line.view(start_offset=start.val, end_offset=i))
         start.val = -1
       }
     } else if start.val < 0 {
@@ -350,7 +352,7 @@ fn obj_tokens(line : StringView) -> Array[StringView] {
     }
   }
   if start.val >= 0 {
-    out.push(line.exact_view(start=start.val))
+    out.push(line.view(start_offset=start.val))
   }
   out
 }

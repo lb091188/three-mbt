@@ -666,7 +666,9 @@ fn WebGPURenderer::draw_line(
   let ub = uniform_bytes(mvp, m.color, m.opacity)
   self.queue.write_buffer(g.ubuf, 0UL, ub)
   let gw = self.white_texture()
-  let family = if topology == 1 {
+  let family = if topology == 1 || topology == 3 {
+    // 1=折线条带;3=LineLoop(wgpu 无 LINE_LOOP 图元,闭合段已物化为
+    // 尾部重复首顶点,line.mbt 记档,同走 strip 管线)
     FAMILY_LINE_STRIP
   } else {
     FAMILY_LINE_LIST

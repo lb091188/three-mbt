@@ -225,6 +225,35 @@ pub fn Matrix4::make_perspective(
   { e: m }
 }
 
+///| 视锥六面透视投影矩阵(left/right/top/bottom/near/far;r186 makePerspective
+///| 直译,深度取 WebGPUCoordinateSystem 分支 z∈[0,1] —— 相机 zoom/viewOffset
+///| 把半宽半高折进边界后经本函数落投影;fov/aspect 版(::make_perspective)
+///| 为 zoom=1、无 view 偏移时的特例(数值逐位一致)
+pub fn Matrix4::make_perspective_frustum(
+  left : Double,
+  right : Double,
+  top : Double,
+  bottom : Double,
+  near : Double,
+  far : Double,
+) -> Matrix4 {
+  let x = 2.0 * near / (right - left)
+  let y = 2.0 * near / (top - bottom)
+  let a = (right + left) / (right - left)
+  let b = (top + bottom) / (top - bottom)
+  let m = Array::make(16, 0.0)
+  // r186 元素布局:te[8]=a、te[9]=b(偏心项乘 view z,落第三列;
+  // 对拍 three.cjs 实跑锁,防误置 te[4]/te[5] 的行位)
+  m[0] = x
+  m[5] = y
+  m[8] = a
+  m[9] = b
+  m[10] = -far / (far - near)
+  m[11] = -1.0
+  m[14] = (-far * near) / (far - near)
+  { e: m }
+}
+
 ///| 正交投影矩阵(WebGPU 裁剪域 z∈[0,1],对应 three.js makeOrthographic
 ///| 的 WebGPUCoordinateSystem 分支)
 pub fn Matrix4::make_orthographic(
