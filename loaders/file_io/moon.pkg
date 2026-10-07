@@ -1,0 +1,11 @@
+// file_io —— loaders 框架层的 native-only 宿主文件 IO 子包(计划 §2.12/
+// §3 阶段 1):extern "c" 会断 wasm 链接,故文件面独立成包
+// (supported_targets="native",做法参照 steel-front moonbit/audio 先例),
+// loaders 主包保持 wasm 友好。
+import {
+  "NoahLiu/three-native/core",
+  "NoahLiu/three-native/loaders",
+  "moonbitlang/core/encoding/utf8",
+}
+
+supported_targets = "native"
