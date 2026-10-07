@@ -1,0 +1,8 @@
+// three.js extras 纯数学批迁移(规划 §2.14/§3 阶段 1):earcut 耳切三角剖分/
+// ShapeUtils/Curve 抽象算法面+曲线族 10 个/Interpolations/DataUtils 半精度。
+// 纯 CPU 数学,零渲染器改动;依赖仅 math3d。CurvePath/Path/Shape 随下批
+// ShapeGeometry/Extrude/Tube 消费时再迁。
+import {
+  "NoahLiu/three-native/math3d",
+  "moonbitlang/core/math",
+}
